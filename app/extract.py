@@ -76,8 +76,10 @@ class Article(StrictModel):
     def synthetic(self):
         return self.source.casefold() in {"synthetic", "demo", "sample", "test"}
 
-    def key(self):
-        return digest([self.source, self.newsId, self.version])
+    def key(self, timeline="live"):
+        identity = [self.source, self.newsId, self.version]
+        # Preserve pre-existing live IDs and isolate replay caches and vectors.
+        return digest(identity if timeline == "live" else [timeline, *identity])
 
 
 def digest(x):
@@ -182,7 +184,7 @@ def revision(r):
     )
 
 
-def normalize(article, record, stamp):
+def normalize(article, record, stamp, timeline="live"):
     symbol = ALIASES.get(record.subject.casefold())
     topic = (record.topic or "unknown").casefold().replace("_", " ")
     topic = TOPICS.get(topic, topic.replace(" ", "_"))
@@ -190,7 +192,7 @@ def normalize(article, record, stamp):
         "CAPEX_CHANGE": "capex_guidance_revision",
         "PURCHASE_CHANGE": "purchase_change",
     }.get(record.kind, record.kind.lower())
-    source_id = "news:" + article.key()
+    source_id = "news:" + article.key(timeline)
     return Event(
         event_id=source_id + ":" + digest(record.model_dump()),
         source_ids=[source_id],
@@ -269,26 +271,34 @@ def decide(event, r, relations, proposals, docs):
     return rows
 
 
-def process(article, mode, persist=False, now=None):
+def process(article, mode, persist=False, now=None, *, timeline="live"):
     if mode not in {"rag", "rules"}:
         raise ValueError("AGENT_MODE는 rag 또는 rules로 설정하세요.")
-    stamp = (article.availableAt or now or datetime.now(timezone.utc)).astimezone(
+    if timeline not in {"live", "backfill"}:
+        raise ValueError("timeline must be live or backfill")
+    received = (article.availableAt or now or datetime.now(timezone.utc)).astimezone(
         timezone.utc
     )
-    if article.publishedAt and article.publishedAt > stamp:
+    stamp = received
+    if timeline == "backfill":
+        if article.publishedAt is None:
+            raise ValueError("Backfill에는 publishedAt이 필요합니다.")
+        # All retrieval, financial context and history use publication time.
+        stamp = article.publishedAt.astimezone(timezone.utc)
+    if article.publishedAt and article.publishedAt > received:
         raise ValueError("발행 시각이 수신 시각보다 늦습니다.")
     if persist and (mode != "rag" or article.synthetic):
         raise ValueError("저장은 실제 기사와 rag 모드에서만 가능합니다.")
-    if persist and stamp > datetime.now(timezone.utc):
+    if persist and max(received, stamp) > datetime.now(timezone.utc):
         raise ValueError("미래 시점의 기사는 저장할 수 없습니다.")
     if persist:
-        cached = database.get_article(article)
+        cached = database.get_article(article, timeline)
         if cached is not None:
             return cached
     results, pending, seen = [], [], set()
     attention_seen = set()
     for i, r in enumerate(article.events):
-        event = normalize(article, r, stamp)
+        event = normalize(article, r, stamp, timeline)
         if event.event_id in seen:
             results.append(
                 {
@@ -306,19 +316,20 @@ def process(article, mode, persist=False, now=None):
         if mode == "rag":
             vector = rag.embed(database.event_text(event))
             related = database.relationships(event)
-            hits = database.search(event, vector)
+            hits = database.search(event, vector, timeline)
             links = applicable(event, r, related)
             docs = list({d["doc_id"]: d for d in [*hits, *links]}.values())
             facts = scoring_facts(r, links)
             if not article.synthetic:
                 facts["financial_context"] = database.financials_at(
-                    set(event.companies) | {d["supplier"] for d in links}, event.as_of
+                    set(event.companies) | {d["supplier"] for d in links},
+                    event.as_of,
                 )
             proposals = rag.propose(event, docs, facts)
             pending.append((event, vector, r.model_dump()))
         rows = decide(event, r, related, proposals, docs)
         if mode == "rag" and not article.synthetic:
-            for metric in database.news_stats(event, vector):
+            for metric in database.news_stats(event, vector, timeline):
                 if metric.factor_id == "F63":
                     if metric.ticker in attention_seen:
                         continue
@@ -357,14 +368,18 @@ def process(article, mode, persist=False, now=None):
         newsId=article.newsId,
         source=article.source,
         version=article.version,
-        batchId=article.key(),
+        batchId=article.key(timeline),
         extractorModel=article.model,
         mapperModel=MODEL if mode == "rag" else None,
         embeddingModel=rag.MODEL if mode == "rag" else None,
         scoringVersion="semantic-v1" if mode == "rag" else None,
         mode=mode,
+        timeline=timeline,
         synthetic=article.synthetic,
-        availableAt=stamp.isoformat(),
+        publishedAt=article.publishedAt.isoformat() if article.publishedAt else None,
+        availableAt=received.isoformat(),
+        scoredAt=datetime.now(timezone.utc).isoformat(),
+        contextAsOf=stamp.isoformat(),
         timeBasis="provided" if article.availableAt else "received",
         persisted=persist,
         events=results,

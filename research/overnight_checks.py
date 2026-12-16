@@ -147,3 +147,214 @@ class NightTests(unittest.TestCase):
             self.assertEqual(result["test_rows"], 0)
             self.assertEqual(result["complete"], 1)
             self.assertTrue((path / "out/report.html").exists())
+
+
+class BackfillTests(unittest.TestCase):
+    def setUp(self):
+        self.cal = calendar("2025-01-02", "2025-01-10")
+        self.events = pd.DataFrame(
+            {
+                "ticker": "NVDA",
+                "event_id": ["a", "b", "c"],
+                "published_at": [
+                    "2025-01-03T12:00:00Z",
+                    "2025-01-04T15:00:00Z",
+                    "2025-01-05T18:00:00Z",
+                ],
+                "available_at": "2026-12-16T01:00:00Z",
+                "scored_at": "2026-12-16T01:01:00Z",
+                "factor_id": ["F76", "F61", "F79"],
+                "factor_value": [0.8, 0.5, -0.3],
+                "state": "SCORED",
+            }
+        )
+
+    def test_weekend_reconstruction_and_live_exclusion(self):
+        self.assertNotIn(pd.Timestamp("2025-01-09"), self.cal.trade_date.tolist())
+        covered = pd.DataFrame(
+            [dict(ticker="NVDA", trade_date="2025-01-06", complete=1)]
+        )
+        for mode in ("live", "backfill"):
+            panel = daily_panel(
+                self.cal, ["NVDA"], self.events, coverage=covered, mode=mode
+            )
+            monday = panel.set_index("trade_date").loc["2025-01-06"]
+            self.assertEqual(monday.event_count, 3 if mode == "backfill" else 0)
+            for e in self.events.itertuples():
+                hours = (
+                    monday.cutoff_at - pd.Timestamp(e.published_at)
+                ).total_seconds() / 3600
+                expected = (
+                    e.factor_value * 2 ** (-hours / 72) if mode == "backfill" else 0
+                )
+                self.assertAlmostEqual(monday[e.factor_id], expected)
+            self.assertTrue(pd.isna(panel.F61.iloc[-1]))
+
+    def test_delay_cutoff_and_review(self):
+        at = self.cal.cutoff_at.iloc[2]
+        events = self.events.assign(
+            published_at=[at - pd.Timedelta(seconds=s) for s in [180, 179, 181]],
+            factor_id=["F76", "F61", "F80"],
+            state=["SCORED", "SCORED", "CALCULATED"],
+        )
+
+        def panel(delay):
+            return daily_panel(
+                self.cal, ["NVDA"], events, mode="backfill", delay_minutes=delay
+            )
+
+        d = panel(3)
+        self.assertEqual(d.event_count.iloc[2], 2)
+        self.assertGreater(d.F76.iloc[2], 0)
+        self.assertEqual(d.F61.iloc[2], 0)
+        self.assertGreater(d.F61.iloc[3], 0)
+        self.assertEqual(d.F80.iloc[2], -0.3)
+        self.assertTrue(pd.isna(d.F80.iloc[3]))
+        self.assertEqual(panel(0).event_count.iloc[2], 3)
+        self.assertTrue(pd.isna(panel(4).F76.iloc[2]))
+        events.loc[0, ["state", "factor_value"]] = ["REVIEW", np.nan]
+        self.assertTrue(pd.isna(panel(3).F76.iloc[2]))
+
+    def test_bad_input(self):
+        for bad in [
+            self.events.drop(columns="published_at"),
+            self.events.drop(columns="scored_at"),
+            self.events.assign(published_at="2025-01-03 12:00:00"),
+            self.events.assign(scored_at=None),
+        ]:
+            with self.assertRaises(ValueError):
+                daily_panel(self.cal, ["NVDA"], bad, mode="backfill")
+        with self.assertRaises(ValueError):
+            daily_panel(
+                self.cal, ["NVDA"], self.events, mode="backfill", delay_minutes=-1
+            )
+        with self.assertRaises(ValueError):
+            daily_panel(self.cal, ["NVDA"], self.events.assign(timeline="backfill"))
+
+    def test_news_only_then_backtest(self):
+        with TemporaryDirectory() as folder:
+            src = Path(folder)
+            out = src / "out"
+            self.events.to_csv(src / "events.csv", index=False)
+            stats = study(src, out, pd.Timestamp("2025-01-06T01:00Z"), mode="backfill")
+            self.assertTrue(stats["factors_only"])
+            self.assertEqual(stats["delay_minutes"], 3)
+            audit = pd.read_csv(out / "event_timing.csv")
+            self.assertEqual(
+                pd.Timestamp(audit.ready_at[0]), pd.Timestamp("2025-01-03T12:03Z")
+            )
+            self.assertEqual(
+                pd.Timestamp(audit.scored_at[0]), pd.Timestamp("2026-12-16T01:01Z")
+            )
+            self.assertEqual(
+                pd.read_csv(out / "daily_factors.csv").event_count.iloc[-1], 3
+            )
+            bars = pd.read_csv(DATA / "bars.csv")
+            bars.to_csv(src / "bars.csv", index=False)
+            ev = pd.read_csv(DATA / "events.csv")
+            ev["published_at"] = ev.available_at
+            ev["available_at"] = ev["scored_at"] = "2026-12-16T01:01:00Z"
+            ev.to_csv(src / "events.csv", index=False)
+            stats = study(src, out, pd.Timestamp("2026-12-15T22:00Z"), mode="backfill")
+            self.assertGreater(stats["test_rows"], 0)
+            self.assertEqual(stats["mode"], "backfill")
+            self.assertIn("F76", set(pd.read_csv(out / "weights.csv").factor_id))
+
+
+class MarketRevisionTests(unittest.TestCase):
+    def test_revised_daily_price_only_changes_later_windows(self):
+        cal = calendar("2025-01-02", "2025-01-08")
+        prices = pd.DataFrame(
+            [
+                dict(
+                    ticker="NVDA",
+                    date="2025-01-02",
+                    available_at="2025-01-02T21:00:00Z",
+                    close=100,
+                ),
+                dict(
+                    ticker="NVDA",
+                    date="2025-01-03",
+                    available_at="2025-01-03T21:00:00Z",
+                    close=110,
+                ),
+                dict(
+                    ticker="NVDA",
+                    date="2025-01-06",
+                    available_at="2025-01-06T21:00:00Z",
+                    close=132,
+                ),
+                dict(
+                    ticker="NVDA",
+                    date="2025-01-03",
+                    available_at="2025-01-06T23:00:00Z",
+                    close=120,
+                ),
+            ]
+        )
+        fin = pd.DataFrame(
+            [
+                dict(
+                    ticker="NVDA",
+                    available_at="2025-01-03T21:00:00Z",
+                    revenue=100,
+                    operating_profit=10,
+                ),
+                dict(
+                    ticker="NVDA",
+                    available_at="2025-01-06T23:00:00Z",
+                    revenue=100,
+                    operating_profit=20,
+                ),
+            ]
+        )
+        panel = daily_panel(cal, ["NVDA"], prices=prices, financials=fin).set_index(
+            "trade_date"
+        )
+        self.assertAlmostEqual(panel.loc["2025-01-06", "F01"], 0.10)
+        self.assertAlmostEqual(panel.loc["2025-01-07", "F01"], 0.10)
+        self.assertAlmostEqual(panel.loc["2025-01-06", "F48"], 0.10)
+        self.assertAlmostEqual(panel.loc["2025-01-07", "F48"], 0.20)
+
+    def test_late_minute_versions_are_hidden_from_earlier_predictions(self):
+        raw = pd.read_csv(DATA / "bars.csv")
+        raw["available_at"] = pd.to_datetime(raw.timestamp, utc=True) + pd.Timedelta(
+            minutes=1
+        )
+        initial = raw[
+            (raw.ticker == "SIM1") & (raw.timestamp.str.startswith("2026-11-23"))
+        ]
+        self.assertEqual(len(initial), 15)
+        correction = initial.tail(1).copy()
+        correction["close"] *= 1.5
+        correction["high"] = correction.close
+        correction["available_at"] = pd.Timestamp("2026-12-02T00:00Z")
+        with TemporaryDirectory() as folder:
+            src = Path(folder)
+            matrices = []
+            estimates = []
+            for bars in (raw, pd.concat([raw, correction])):
+                bars.to_csv(src / "bars.csv", index=False)
+                study(src, src / "out", pd.Timestamp("2026-12-15T23:00Z"))
+                matrices.append(
+                    pd.read_csv(src / "out/training_matrix.csv").set_index(
+                        ["trade_date", "ticker"]
+                    )
+                )
+                estimates.append(
+                    pd.read_csv(src / "out/predictions.csv").set_index(
+                        ["trade_date", "ticker"]
+                    )
+                )
+            key = ("2026-11-30", "SIM1")
+            self.assertAlmostEqual(
+                matrices[0].loc[key, "prev_15m"], matrices[1].loc[key, "prev_15m"]
+            )
+            self.assertAlmostEqual(
+                estimates[0].loc[key, "expected_return"],
+                estimates[1].loc[key, "expected_return"],
+            )
+            self.assertNotAlmostEqual(
+                estimates[0].loc[("2026-12-07", "SIM1"), "expected_return"],
+                estimates[1].loc[("2026-12-07", "SIM1"), "expected_return"],
+            )

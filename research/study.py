@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import Ridge, LinearRegression
-from research.overnight import TARGET, WINDOW, HALVES, SEM
+from research.overnight import TARGET, WINDOW, HALVES, SEM, labels_at
 
 DEFAULT = ["F01", "F02", "F11", "F46", "F48", "F61", "F76", "F79", "F80"]
 KEY = ["trade_date", "ticker"]
@@ -29,7 +29,7 @@ def corr(x, y, rank=False):
     return np.corrcoef(x, y)[0, 1]
 
 
-def evaluate(data, features=DEFAULT):
+def evaluate(data, features=DEFAULT, versions=None):
     samples = data.sort_values(KEY).reset_index(drop=True)
     weights = []
     observations = []
@@ -41,9 +41,10 @@ def evaluate(data, features=DEFAULT):
         hist = samples[
             (samples.session >= sid - WINDOW)
             & (samples.session < sid)
-            & (samples.status == "COMPLETE")
             & (samples.open_at + pd.Timedelta(minutes=15) <= now.cutoff_at.iloc[0])
         ]
+        hist = labels_at(hist, now.cutoff_at.iloc[0], versions)
+        hist = hist[hist.status == "COMPLETE"]
         date = now.trade_date.iloc[0]
         cols = [
             f
@@ -160,7 +161,7 @@ def evaluate(data, features=DEFAULT):
                         / scale.scale_[j],
                     )
                 )
-            for h in (HALVES if f in SEM else (0,)):
+            for h in HALVES if f in SEM else (0,):
                 key = f"{f}_h{h}" if h else f
                 xx = x.copy()
                 zz = z.copy()

@@ -2,10 +2,10 @@
 
 import argparse, csv, hashlib, json, math, os
 from datetime import datetime
-from pathlib import Path
 from psycopg.types.json import Jsonb
 from app.database import connection
 from app.catalog import ROOT, SYMBOLS
+from app.market import Financials
 
 
 def read_csv(path):
@@ -34,19 +34,41 @@ def financials(conn, src):
             raise ValueError("A different financial report exists at this timestamp")
 
 
-def export(conn, src):
-    src.mkdir(exist_ok=True, parents=True)
-    tmp = src / "events.csv.staging"
-    with conn.cursor().copy(
-        """COPY (
-      SELECT o.ticker,o.event_id,o.available_at,a.stored_at AS scored_at,
-             o.factor_id,o.factor_value,o.state
-      FROM factor_api.observations o JOIN agent2.articles a ON a.batch_id=o.batch_id
-      ORDER BY o.available_at,o.event_id,o.factor_id,o.ticker
-      ) TO STDOUT WITH CSV HEADER"""
-    ) as stream, tmp.open("wb") as out:
+# JSON timestamp formatting keeps the UTC offset (+00:00) even in COPY output.
+LIVE_SQL = """
+    SELECT o.ticker,o.event_id,to_jsonb(o.available_at) #>> '{}' AS available_at,
+           coalesce(a.result->>'scoredAt', to_jsonb(a.stored_at) #>> '{}') AS scored_at,
+           o.factor_id,o.factor_value,o.state,a.original->>'publishedAt' AS published_at,
+           'live' AS timeline
+    FROM factor_api.observations o JOIN agent2.articles a ON a.batch_id=o.batch_id
+    WHERE coalesce(a.result->>'timeline','live')='live'
+    ORDER BY o.available_at,o.event_id,o.factor_id,o.ticker
+"""
+BACKFILL_SQL = """
+    SELECT m->>'ticker' AS ticker,e->>'eventId' AS event_id,
+           a.result->>'availableAt' AS available_at,a.result->>'scoredAt' AS scored_at,
+           m->>'factor_id' AS factor_id,m->>'value' AS factor_value,m->>'status' AS state,
+           a.original->>'publishedAt' AS published_at,'backfill' AS timeline
+    FROM agent2.articles a
+    CROSS JOIN LATERAL jsonb_array_elements(a.result->'events') AS e
+    CROSS JOIN LATERAL jsonb_array_elements(e->'mappings') AS m
+    WHERE a.result->>'timeline'='backfill'
+    ORDER BY (a.original->>'publishedAt')::timestamptz,event_id,factor_id,ticker
+"""
+
+
+def write_events(conn, out, mode="live"):
+    query = {"live": LIVE_SQL, "backfill": BACKFILL_SQL}[mode]
+    with conn.cursor().copy(f"COPY ({query}) TO STDOUT WITH CSV HEADER") as stream:
         for chunk in stream:
             out.write(chunk)
+
+
+def export(conn, src, mode="live"):
+    src.mkdir(exist_ok=True, parents=True)
+    tmp = src / "events.csv.staging"
+    with tmp.open("wb") as out:
+        write_events(conn, out, mode)
     if (src / "events.csv").exists() and (
         src / "events.csv"
     ).read_bytes() != tmp.read_bytes():
@@ -57,10 +79,42 @@ def export(conn, src):
     os.replace(tmp, src / "events.csv")
 
 
-def store(conn, src):
+def export_market(conn, src):
+    """Read one shared snapshot without overwriting manually supplied CSV files."""
+    dest = src / "market"
+    dest.mkdir(exist_ok=True, parents=True)
+    fields = [
+        key for key in Financials.model_fields if key not in {"ticker", "available_at"}
+    ]
+    metrics = ", ".join(f"body->>'{key}' AS {key}" for key in fields)
+    ohlcv = ", ".join(
+        f"body->>'{key}' AS {key}" for key in ("open", "high", "low", "close", "volume")
+    )
+    stamp = "to_jsonb(available_at) #>> '{}' AS available_at"
+    queries = {
+        "financials": f"SELECT ticker,{stamp},{metrics} FROM agent2.financials ORDER BY ticker,available_at",
+        "prices": f"SELECT ticker,date,{stamp},{ohlcv} FROM agent2.daily_prices ORDER BY ticker,date,available_at",
+        "bars": f"""SELECT ticker,to_jsonb(timestamp) #>> '{{}}' AS timestamp,{stamp},{ohlcv}
+                    FROM agent2.minute_prices ORDER BY ticker,timestamp,available_at""",
+    }
+    for name, query in queries.items():
+        tmp = dest / (name + ".csv.staging")
+        with (
+            conn.cursor().copy(f"COPY ({query}) TO STDOUT WITH CSV HEADER") as stream,
+            tmp.open("wb") as out,
+        ):
+            for chunk in stream:
+                out.write(chunk)
+    for name in queries:
+        os.replace(dest / (name + ".csv.staging"), dest / (name + ".csv"))
+
+
+def store(conn, src, mode="live"):
     summary = json.loads((src / "summary.json").read_text())
     if summary.get("synthetic") is not False:
         raise ValueError("Synthetic study cannot be stored")
+    if summary.get("mode", "live") != mode:
+        raise ValueError("Study mode does not match the requested output")
     names = [
         "daily_factors",
         "weights",
@@ -70,11 +124,18 @@ def store(conn, src):
         "contributions",
         "windows",
     ]
-    run = hashlib.sha256(
-        (src / "summary.json").read_bytes()
-        + b"".join((src / (name + ".csv")).read_bytes() for name in names)
-    ).hexdigest()
-    summary["evaluation"] = list(read_csv(src / "validation.csv"))
+    if summary.get("factors_only"):
+        names = ["daily_factors"]
+    if mode == "backfill":
+        names.append("event_timing")
+    digest = hashlib.sha256((src / "summary.json").read_bytes())
+    for name in names:
+        with (src / (name + ".csv")).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    run = digest.hexdigest()
+    if not summary.get("factors_only"):
+        summary["evaluation"] = list(read_csv(src / "validation.csv"))
     if not conn.execute(
         "INSERT INTO agent2.research_runs(run_id,summary) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING run_id",
         (run, Jsonb(summary)),
@@ -99,11 +160,37 @@ def store(conn, src):
                             for k, v in r.items()
                             if k.startswith("F") or k == "event_count"
                         }
+                        | (
+                            {"news_complete": r["news_complete"] == "True"}
+                            if "news_complete" in r
+                            else {}
+                        )
                     ),
                 )
                 for r in read_csv(src / "daily_factors.csv")
             ),
         )
+        if mode == "backfill":
+            with cur.copy("""COPY agent2.research_events
+                    (run_id,ticker,event_id,factor_id,published_at,available_at,
+                     scored_at,ready_at,state,factor_value) FROM STDIN""") as stream:
+                for r in read_csv(src / "event_timing.csv"):
+                    stream.write_row(
+                        (
+                            run,
+                            r["ticker"],
+                            r["event_id"],
+                            r["factor_id"],
+                            r["published_at"],
+                            r["available_at"],
+                            r["scored_at"],
+                            r["ready_at"],
+                            r["state"],
+                            number(r["factor_value"]),
+                        )
+                    )
+        if summary.get("factors_only"):
+            return run
         cur.executemany(
             "INSERT INTO agent2.factor_weights VALUES (%s,%s,%s,%s,%s,%s)",
             (
@@ -137,19 +224,24 @@ def store(conn, src):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["financials", "export", "store"])
+    parser.add_argument("action", choices=["financials", "export", "market", "store"])
+    parser.add_argument("--mode", choices=["live", "backfill"], default="live")
     args = parser.parse_args()
-    src = ROOT / "data/live"
+    src = ROOT / "data" / args.mode
     if (src / "SYNTHETIC").exists():
         raise SystemExit("Refusing demo data")
     with connection() as conn:
+        if args.action == "market":
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            export_market(conn, src)
+            return
         conn.execute((ROOT / "db/schema.sql").read_text())
         if args.action == "financials":
             financials(conn, src)
         if args.action == "export":
-            export(conn, src)
+            export(conn, src, args.mode)
         if args.action == "store":
-            print(store(conn, ROOT / "results/live"))
+            print(store(conn, ROOT / "results" / args.mode, args.mode))
 
 
 if __name__ == "__main__":

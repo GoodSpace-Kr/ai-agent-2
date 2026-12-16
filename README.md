@@ -1,5 +1,9 @@
 # Agent 2 · 야간 거래 재개 15분 연구
 
+**[데이터 수신 API 명세](docs/API.md)** · [OpenAPI JSON](docs/openapi.json) · 일봉, 분봉, 재무제표는 공통 API로 저장하고 연구 시 `--market-db`를 사용한다.
+
+**[Backfill과 Live 실행 방법](OVERNIGHT.md#backfill과-live)** · 과거 뉴스와 분봉으로 거래일별 팩터를 복원하고 백테스트한다. `zsh run-research.command --mode backfill --demo`로 2025~2026년 합성 데이터를 확인할 수 있다.
+
 **[분봉 CSV 입력과 연구 실행 방법](OVERNIGHT.md)** · 먼저 zsh run-research.command --demo 로 기능을 확인할 수 있다. data/live/bars.csv에 실제 시세를 넣고 zsh run-research.command 를 실행한다.
 
 입력 종류에 DELIVERY_CHANGE와 FACILITY_EXPANSION을 추가했다. 임베딩 모델은 코드에서 고정하며 기존 로컬 LM 관련 .env 설정은 사용하지 않는다. 초기화 시 과거 사건과 자료도 OpenAI로 전송하므로 사용량을 확인한다. --skip-demo는 유료 채팅 데모만 생략한다.
@@ -31,12 +35,13 @@ zsh run-agent2.command
 
 ## 2. 합의본과 연동
 
-data/samples/extract-v1.json에 합의 원문, data/extract-v1.schema.json에 입력 스키마가 있다. 기존 Agent 1이 추가하는 publishedAt과 inputHash도 허용한다. availableAt을 생략하면 수신 시각을 사용한다. periodText는 투자 대상 기간이다. 과거 기사 재연에는 그 당시 실제로 확보한 availableAt을 시간대와 함께 제공한다. 원문과 근거의 일치는 Agent 1에서 검사하며, Agent 2는 추출 문자열이 해당 evidence에 있는지 검사한다.
+data/samples/extract-v1.json에 합의 원문, data/extract-v1.schema.json에 입력 스키마가 있다. publishedAt과 inputHash도 허용한다. Agent 1 응답에 publishedAt이 없으면 전송 측에서 원본 발행 시각을 붙인다. availableAt을 생략하면 수신 시각을 사용한다. periodText는 투자 대상 기간이다. Live의 availableAt은 실제 확보 시각이다. Backfill에서는 시간대가 있는 publishedAt으로 과거를 재구성한다. 원문과 근거의 일치는 Agent 1에서 검사하며, Agent 2는 추출 문자열이 해당 evidence에 있는지 검사한다.
 
 | 요청 | 동작 |
 |---|---|
 | POST /v1/news | 합의본 미리보기. 기본적으로 저장하지 않는다 |
 | POST /v1/news?persist=true | 실제 뉴스만 기사 단위로 저장하고 전달 대기열에 넣는다 |
+| POST /v1/news?timeline=backfill&persist=true | 발행 시점 자료로 분석해 Backfill 전용 이력에 저장한다. 가상 지연은 연구 실행 시 적용한다 |
 | POST /v1/factor-mappings | 기존 사건 입력과 extract-v1 미리보기 호환. 기존 단건 형식은 과거 동작을 유지한다 |
 | GET /v1/factors | 팩터 정의 80개 |
 | GET /health | 실행 모드·모델 이름·종목. 외부 서비스 상태와는 별개 |

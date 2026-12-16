@@ -49,10 +49,31 @@ CREATE TABLE IF NOT EXISTS agent2.articles (
     delivered_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS pending_batches ON agent2.articles(stored_at) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS pending_live_batches ON agent2.articles(stored_at)
+ WHERE delivered_at IS NULL AND coalesce(result->>'timeline','live')='live';
 
 CREATE TABLE IF NOT EXISTS agent2.financials(
  ticker text NOT NULL, available_at timestamptz NOT NULL, body jsonb NOT NULL,
  PRIMARY KEY(ticker,available_at)
+);
+-- Preserve any existing replay archive. Never replace a live version on collision.
+DO $$
+BEGIN
+ IF to_regclass('agent2.backfill_financials') IS NOT NULL THEN
+   INSERT INTO agent2.financials(ticker,available_at,body)
+   SELECT ticker,available_at,body FROM agent2.backfill_financials
+   ON CONFLICT DO NOTHING;
+ END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS agent2.daily_prices(
+ ticker text NOT NULL, date date NOT NULL, available_at timestamptz NOT NULL,
+ body jsonb NOT NULL, PRIMARY KEY(ticker,date,available_at)
+);
+CREATE TABLE IF NOT EXISTS agent2.minute_prices(
+ ticker text NOT NULL, timestamp timestamptz NOT NULL, available_at timestamptz NOT NULL,
+ body jsonb NOT NULL, PRIMARY KEY(ticker,timestamp,available_at),
+ CHECK(available_at >= timestamp + interval '1 minute')
 );
 CREATE TABLE IF NOT EXISTS agent2.research_runs(
  run_id text PRIMARY KEY, recorded_at timestamptz DEFAULT now(), summary jsonb NOT NULL
@@ -60,6 +81,13 @@ CREATE TABLE IF NOT EXISTS agent2.research_runs(
 CREATE TABLE IF NOT EXISTS agent2.daily_factors(
  run_id text REFERENCES agent2.research_runs, trade_date date NOT NULL, ticker text NOT NULL,
  cutoff_at timestamptz NOT NULL, features jsonb NOT NULL, PRIMARY KEY(run_id,trade_date,ticker)
+);
+CREATE TABLE IF NOT EXISTS agent2.research_events(
+ run_id text REFERENCES agent2.research_runs, ticker text NOT NULL, event_id text NOT NULL,
+ factor_id text NOT NULL, published_at timestamptz NOT NULL, available_at timestamptz NOT NULL,
+ scored_at timestamptz NOT NULL, ready_at timestamptz NOT NULL,
+ state text NOT NULL, factor_value double precision,
+ PRIMARY KEY(run_id,ticker,event_id,factor_id)
 );
 CREATE TABLE IF NOT EXISTS agent2.reopen_predictions(
  run_id text REFERENCES agent2.research_runs, trade_date date NOT NULL, ticker text NOT NULL,

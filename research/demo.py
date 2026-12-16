@@ -3,16 +3,16 @@
 import numpy as np
 import pandas as pd
 from pathlib import Path
-from research.overnight import calendar, ET, SEM
+from research.overnight import calendar, ET
 
 
-def generate(out):
+def generate(out, backfill=False):
     out = Path(out)
     if out.exists() and any(out.iterdir()) and not (out / "SYNTHETIC").exists():
         raise ValueError("Use an empty demo directory")
     out.mkdir(parents=True, exist_ok=True)
     (out / "SYNTHETIC").write_text("Mock prices, companies and events. No market data.")
-    cal = calendar("2026-01-01", "2026-12-15")
+    cal = calendar("2025-01-01" if backfill else "2026-01-01", "2026-12-15")
     rng = np.random.default_rng(125)
     prices = []
     bars = []
@@ -84,6 +84,14 @@ def generate(out):
                     )
                 )
                 p = q
+    if backfill:
+        for event in events:
+            event.update(
+                published_at=event["available_at"],
+                available_at="2026-12-16T00:00:00Z",
+                scored_at="2026-12-16T00:01:00Z",
+                timeline="backfill",
+            )
     for name, data in dict(
         bars=bars,
         financials=financials,
@@ -96,4 +104,11 @@ def generate(out):
 
 
 if __name__ == "__main__":
-    generate("data/reopen_demo")
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backfill", action="store_true")
+    if parser.parse_args().backfill:
+        generate("results/backfill_demo/input", backfill=True)
+    else:
+        generate("data/reopen_demo")

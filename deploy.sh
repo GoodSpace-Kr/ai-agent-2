@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 umask 077
 if [ "$(id -u)" = 0 ]; then echo 'Run as ubuntu, without sudo. Only Docker commands use sudo.' >&2; exit 1; fi
 if [ "$(uname -m)" != x86_64 ] || [ "$(uname -s)" != Linux ]; then echo 'This package targets x86_64 Linux.' >&2; exit 1; fi
-mkdir -p runtime/{secrets,live,results,demo,demo-qlib,backups}
+mkdir -p runtime/{secrets,live,results,backfill,backfill-results,demo,demo-qlib,backups}
 chmod 700 runtime runtime/secrets
 if [[ ! -f .env ]]; then
   if sudo docker volume inspect agent2-ec2_pgdata >/dev/null 2>&1; then
@@ -42,10 +42,31 @@ case "${1:-help}" in
     if [[ "$1" == demo* ]]; then
       args+=(--input data/reopen_demo --out results/demo --as-of 2026-12-15T23:00:00Z)
     else
-      test -s runtime/live/bars.csv || { echo 'Upload runtime/live/bars.csv first.' >&2; exit 1; }
+      if [[ "${2:-}" == "--market-db" ]]; then
+        dc exec -T api python -m scripts.research_db market
+        args+=(--market-db)
+      else
+        test -s runtime/live/bars.csv || { echo 'Upload runtime/live/bars.csv first.' >&2; exit 1; }
+      fi
       args+=(--input data/live --out results/live)
     fi
     dc --profile batch run --no-deps --rm "$svc" "${args[@]}"
+    ;;
+  backfill)
+    shift
+    dc --profile batch build research
+    if [[ "${1:-}" == "--news" ]]; then
+      shift
+      args=()
+      if [[ "${1:-}" == "--raw" ]]; then args+=(--raw); shift; fi
+      if [[ " $* " == *" --market-db "* ]]; then args+=(--market-db); fi
+      dc exec -T api python -m scripts.backfill data/backfill/news.jsonl "${args[@]}"
+    fi
+    if [[ " $* " == *" --market-db "* ]]; then
+      dc exec -T api python -m scripts.research_db market --mode backfill
+    fi
+    dc --profile batch run --no-deps --rm research --input data/backfill --out results/backfill --mode backfill "$@"
+    dc exec -T api python -m scripts.research_db store --mode backfill
     ;;
   export|store|financials)
     dc exec -T api python -m scripts.research_db "$1"
@@ -60,5 +81,5 @@ case "${1:-help}" in
     mv "$dest.partial" "$dest"
     echo "$dest"
     ;;
-  *) echo 'bash deploy.sh {demo|demo-qlib|start|status|logs|financials|export|research|qlib|store|backup|stop}' ;;
+  *) echo 'bash deploy.sh {demo|demo-qlib|start|status|logs|financials|export|research|backfill|qlib|store|backup|stop}' ;;
 esac

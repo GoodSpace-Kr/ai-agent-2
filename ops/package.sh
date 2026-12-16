@@ -12,7 +12,7 @@ for record in filter(None, files):
         sys.exit(f'No links or submodules allowed: {p}')
     if (p.name.startswith('.env') and str(p) != '.env.example') or any(
         re.fullmatch(r'(?i)(api_keys.*|\.aws|\.ssh|\.venv|secrets|runtime|results|credentials.*|id_rsa.*|id_ed25519.*|.*\.(pem|p12|key|pfx|dump|sqlite|db))', s) for s in p.parts
-    ) or str(p).startswith(('data/live/','data/raw/')) or (
+    ) or str(p).startswith(('data/live/','data/raw/','data/backfill/')) or (
         p.suffix.lower() == '.csv' and str(p.parent) not in ('data/templates','data/reopen_demo')
     ):
         sys.exit(f'Private or runtime file tracked: {p}')

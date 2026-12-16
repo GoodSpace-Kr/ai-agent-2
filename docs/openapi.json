@@ -1,0 +1,1348 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AI Agent 2 · 뉴스, 주가, 재무제표",
+    "version": "1.1.0"
+  },
+  "paths": {
+    "/v1/prices/daily": {
+      "post": {
+        "tags": [
+          "주가·재무제표"
+        ],
+        "summary": "일봉 저장",
+        "description": "같은 ticker, date, availableAt의 재전송은 한 번만 저장합니다. 정정 시 새 availableAt과 전체 일봉을 보냅니다.",
+        "operationId": "daily_v1_prices_daily_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DailyPrice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Batch_DailyPrice_"
+                  },
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/DailyPrice"
+                    },
+                    "type": "array",
+                    "maxItems": 10000,
+                    "minItems": 1
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "동일한 키와 사용 가능 시각에 다른 값이 있음. 요청 전체 취소"
+          },
+          "503": {
+            "description": "데이터베이스 연결 또는 저장 실패"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices/minute": {
+      "post": {
+        "tags": [
+          "주가·재무제표"
+        ],
+        "summary": "1분봉 저장",
+        "description": "timestamp는 분봉 시작 시각입니다. availableAt을 생략하면 1분 뒤에 확정된 것으로 처리합니다.",
+        "operationId": "minute_v1_prices_minute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MinutePrice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Batch_MinutePrice_"
+                  },
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/MinutePrice"
+                    },
+                    "type": "array",
+                    "maxItems": 10000,
+                    "minItems": 1
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "동일한 키와 사용 가능 시각에 다른 값이 있음. 요청 전체 취소"
+          },
+          "503": {
+            "description": "데이터베이스 연결 또는 저장 실패"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/financials": {
+      "post": {
+        "tags": [
+          "주가·재무제표"
+        ],
+        "summary": "분기 재무 스냅샷 저장",
+        "description": "수치 항목을 하나 이상 포함한 전체 스냅샷입니다. availableAt은 publishedAt과 같거나 늦어야 합니다.",
+        "operationId": "financials_v1_financials_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Financials"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Batch_Financials_"
+                  },
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/Financials"
+                    },
+                    "type": "array",
+                    "maxItems": 10000,
+                    "minItems": 1
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "동일한 키와 사용 가능 시각에 다른 값이 있음. 요청 전체 취소"
+          },
+          "503": {
+            "description": "데이터베이스 연결 또는 저장 실패"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/factors": {
+      "get": {
+        "summary": "Factors",
+        "operationId": "factors_v1_factors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/news": {
+      "post": {
+        "summary": "Agent 1의 extract-v1 기사 분석",
+        "description": "기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다.",
+        "operationId": "news_v1_news_post",
+        "parameters": [
+          {
+            "name": "persist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Persist"
+            }
+          },
+          {
+            "name": "timeline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "live",
+                "backfill"
+              ],
+              "type": "string",
+              "default": "live",
+              "title": "Timeline"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Article"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "같은 기사 ID에 다른 원본이 저장되어 있음"
+          },
+          "503": {
+            "description": "DB 또는 모델 호출 실패"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/factor-mappings": {
+      "post": {
+        "summary": "Factor Mappings",
+        "operationId": "factor_mappings_v1_factor_mappings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Event"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Article"
+                  }
+                ],
+                "title": "Event"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Result"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    }
+                  ],
+                  "title": "Response Factor Mappings V1 Factor Mappings Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/research/reopen": {
+      "get": {
+        "summary": "Latest Reopen",
+        "operationId": "latest_reopen_v1_research_reopen_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Article": {
+        "properties": {
+          "newsId": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Newsid"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Source"
+          },
+          "version": {
+            "type": "string",
+            "const": "extract-v1",
+            "title": "Version"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Events"
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishedat"
+          },
+          "availableAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availableat"
+          },
+          "inputHash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputhash"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "newsId",
+          "source",
+          "version",
+          "model",
+          "events"
+        ],
+        "title": "Article"
+      },
+      "Batch_DailyPrice_": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DailyPrice"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Batch[DailyPrice]"
+      },
+      "Batch_Financials_": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/Financials"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Batch[Financials]"
+      },
+      "Batch_MinutePrice_": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/MinutePrice"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Batch[MinutePrice]"
+      },
+      "DailyPrice": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+            "title": "Ticker"
+          },
+          "open": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Open"
+          },
+          "high": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "High"
+          },
+          "low": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Low"
+          },
+          "close": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Close"
+          },
+          "volume": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Volume"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date",
+            "description": "미국 거래일 YYYY-MM-DD"
+          },
+          "availableAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Availableat",
+            "description": "확정된 일봉을 사용할 수 있게 된 시각"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticker",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "date",
+          "availableAt"
+        ],
+        "title": "DailyPrice"
+      },
+      "Event": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Event Id"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "event_type": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Event Type"
+          },
+          "companies": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Companies"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Topic"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Source Ids"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Revision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "published_at",
+          "available_at",
+          "as_of",
+          "event_type",
+          "companies",
+          "topic",
+          "summary",
+          "source_ids"
+        ],
+        "title": "Event"
+      },
+      "Financials": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+            "title": "Ticker"
+          },
+          "fiscalYear": {
+            "type": "integer",
+            "maximum": 9999.0,
+            "minimum": 1900.0,
+            "title": "Fiscalyear"
+          },
+          "fiscalQuarter": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Fiscalquarter"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Publishedat"
+          },
+          "availableAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Availableat"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency"
+          },
+          "revenue": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue"
+          },
+          "revenueYoyBase": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenueyoybase"
+          },
+          "operatingProfit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operatingprofit"
+          },
+          "profitYoyBase": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profityoybase"
+          },
+          "netIncome": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Netincome"
+          },
+          "totalAssets": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalassets"
+          },
+          "totalLiabilities": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalliabilities"
+          },
+          "totalEquity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalequity"
+          },
+          "debt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt"
+          },
+          "eps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eps"
+          },
+          "incomeTtm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incomettm"
+          },
+          "avgEquity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avgequity"
+          },
+          "epsTtm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epsttm"
+          },
+          "bookValuePerShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bookvaluepershare"
+          },
+          "revenueTtm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenuettm"
+          },
+          "dividendTtm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividendttm"
+          },
+          "sectorPer": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sectorper"
+          },
+          "earningsActual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earningsactual"
+          },
+          "earningsConsensus": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earningsconsensus"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticker",
+          "fiscalYear",
+          "fiscalQuarter",
+          "publishedAt",
+          "availableAt",
+          "currency"
+        ],
+        "title": "Financials"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Mapping": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+            "title": "Ticker"
+          },
+          "factor_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Factor Id"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Evidence Ids"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ratio",
+                  "score"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "REVIEW",
+              "CALCULATED",
+              "SCORED"
+            ],
+            "title": "Status",
+            "default": "REVIEW"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticker",
+          "factor_id",
+          "evidence_ids",
+          "reason"
+        ],
+        "title": "Mapping"
+      },
+      "MinutePrice": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+            "title": "Ticker"
+          },
+          "open": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Open"
+          },
+          "high": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "High"
+          },
+          "low": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Low"
+          },
+          "close": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Close"
+          },
+          "volume": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Volume"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp",
+            "description": "분봉 시작 시각. 초와 소수 초는 0"
+          },
+          "availableAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availableat",
+            "description": "생략 시 분봉 시작 1분 후"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticker",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "timestamp"
+        ],
+        "title": "MinutePrice"
+      },
+      "Receipt": {
+        "properties": {
+          "received": {
+            "type": "integer",
+            "title": "Received"
+          },
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "duplicates": {
+            "type": "integer",
+            "title": "Duplicates"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "received",
+          "inserted",
+          "duplicates"
+        ],
+        "title": "Receipt"
+      },
+      "Record": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CAPEX_CHANGE",
+              "PURCHASE_CHANGE",
+              "DELIVERY_CHANGE",
+              "FACILITY_EXPANSION",
+              "EARNINGS",
+              "PRODUCT",
+              "REGULATION",
+              "SUPPLY",
+              "OTHER"
+            ],
+            "title": "Kind"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject"
+          },
+          "related": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Related"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PLANNED",
+              "OBSERVED",
+              "RUMOR",
+              "UNKNOWN"
+            ],
+            "title": "Status"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "UP",
+              "DOWN",
+              "UNCHANGED",
+              "UNKNOWN"
+            ],
+            "title": "Direction"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic"
+          },
+          "previousText": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previoustext"
+          },
+          "newText": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newtext"
+          },
+          "periodText": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Periodtext"
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "subject",
+          "related",
+          "status",
+          "direction",
+          "topic",
+          "previousText",
+          "newText",
+          "periodText",
+          "evidence"
+        ],
+        "title": "Record"
+      },
+      "Result": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rules",
+              "rag"
+            ],
+            "title": "Mode"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "MAPPED",
+              "PENDING_EVIDENCE",
+              "UNMAPPED"
+            ],
+            "title": "Status"
+          },
+          "mappings": {
+            "items": {
+              "$ref": "#/components/schemas/Mapping"
+            },
+            "type": "array",
+            "title": "Mappings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "as_of",
+          "mode",
+          "status",
+          "mappings"
+        ],
+        "title": "Result"
+      },
+      "Revision": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Period"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Unit"
+          },
+          "previous": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Previous"
+          },
+          "current": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Current"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "period",
+          "unit",
+          "previous",
+          "current"
+        ],
+        "title": "Revision",
+        "description": "Both observations refer to the same scope, unit and fiscal period."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

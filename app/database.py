@@ -128,7 +128,7 @@ def relationships(event):
     return [row[0] for row in rows]
 
 
-def search(event, vector):
+def search(event, vector, timeline="live"):
     with connection() as conn:
         rows = conn.execute(
             """
@@ -140,6 +140,8 @@ def search(event, vector):
             WHERE c.model = %s AND c.event_id IS DISTINCT FROM %s
               AND coalesce(p.available_at, r.available_at, e.available_at) <= %s
               AND (e.event_id IS NULL OR e.available_at < %s)
+              AND (NOT (e.body ? 'batch_id') OR e.body IS NULL
+                   OR coalesce(e.body->>'timeline', 'live') = %s)
             ORDER BY c.embedding <=> %s::vector, c.doc_id
             LIMIT 8
         """,
@@ -148,17 +150,18 @@ def search(event, vector):
                 event.event_id,
                 event.as_of,
                 event.available_at,
+                timeline,
                 vector,
             ),
         ).fetchall()
     return [{**body, "doc_id": doc_id} for doc_id, body in rows]
 
 
-def get_article(article):
+def get_article(article, timeline="live"):
     with connection() as conn:
         row = conn.execute(
             "SELECT original, result FROM agent2.articles WHERE batch_id=%s",
-            (article.key(),),
+            (article.key(timeline),),
         ).fetchone()
     if row and row[0] != article.model_dump(mode="json"):
         raise EventConflict(
@@ -174,13 +177,17 @@ def commit_article(article, result, pending):
         inserted = conn.execute(
             """INSERT INTO agent2.articles(batch_id,original,result)
             VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING batch_id""",
-            (article.key(), Jsonb(article.model_dump(mode="json")), Jsonb(result)),
+            (result["batchId"], Jsonb(article.model_dump(mode="json")), Jsonb(result)),
         ).fetchone()
         if not inserted:
-            return get_article(article)
+            return get_article(article, result["timeline"])
         for event, vector, fields in pending:
             body = event.model_dump(mode="json", exclude={"as_of"})
-            body.update(extracted=fields, batch_id=article.key())
+            body.update(
+                extracted=fields,
+                batch_id=result["batchId"],
+                timeline=result["timeline"],
+            )
             conn.execute(
                 "INSERT INTO agent2.events VALUES (%s,%s,%s,%s)",
                 (event.event_id, event.event_type, event.available_at, Jsonb(body)),
@@ -203,7 +210,8 @@ def dispatch(limit=50):
         with connection() as conn:
             row = conn.execute(
                 """SELECT batch_id,result FROM agent2.articles
-                WHERE delivered_at IS NULL ORDER BY stored_at LIMIT 1 FOR UPDATE SKIP LOCKED"""
+                WHERE delivered_at IS NULL AND coalesce(result->>'timeline','live')='live'
+                ORDER BY stored_at LIMIT 1 FOR UPDATE SKIP LOCKED"""
             ).fetchone()
             if not row:
                 break
@@ -229,7 +237,7 @@ def dispatch(limit=50):
     return count
 
 
-def news_stats(event, vector):
+def news_stats(event, vector, timeline="live"):
     """F62/63. Use only earlier, non-synthetic ingested articles, never reference seeds."""
     if len(event.companies) != 1:
         return []
@@ -241,6 +249,7 @@ def news_stats(event, vector):
                   c.embedding <=> %s::vector AS distance
            FROM agent2.events e JOIN agent2.document_chunks c ON e.event_id=c.event_id
            WHERE e.body ? 'batch_id' AND (e.body->'companies') ? %s
+             AND coalesce(e.body->>'timeline', 'live') = %s
              AND e.available_at < %s AND c.model=%s AND e.body->>'batch_id' <> %s
           )
           SELECT min(distance) FILTER(WHERE available_at >= %s::timestamptz - interval '30 days'),
@@ -252,6 +261,7 @@ def news_stats(event, vector):
             (
                 vector,
                 event.companies[0],
+                timeline,
                 event.available_at,
                 setting("EMBEDDING_MODEL"),
                 event.source_ids[0].removeprefix("news:"),
@@ -324,3 +334,38 @@ def financials_at(symbols, stamp):
             (sorted(symbols), stamp),
         ).fetchall()
     return {k: dict(available_at=t.isoformat(), metrics=b) for k, t, b in rows}
+
+
+def insert_versions(table, records):
+    """One transaction per request. Verify conflicts against a fresh READ COMMITTED snapshot."""
+    from psycopg.types.json import Jsonb
+
+    columns = {
+        "daily_prices": {"date": "date"},
+        "minute_prices": {"timestamp": "timestamptz"},
+        "financials": {},
+    }[table]
+    columns.update(ticker="text", available_at="timestamptz")
+    keys = ", ".join(columns)
+    types = ", ".join(f"{name} {kind}" for name, kind in columns.items())
+    incoming = f"jsonb_to_recordset(%s) AS incoming({types}, body jsonb)"
+    payload = (Jsonb(records),)
+    with connection() as conn:
+        inserted = conn.execute(
+            f"""INSERT INTO agent2.{table} ({keys},body)
+                SELECT {keys}, body FROM {incoming} ORDER BY {keys}
+                ON CONFLICT ({keys}) DO NOTHING""",
+            payload,
+        ).rowcount
+        if (
+            inserted < len(records)
+            and conn.execute(
+                f"""SELECT 1 FROM {incoming} JOIN agent2.{table} saved USING ({keys})
+                WHERE saved.body IS DISTINCT FROM incoming.body LIMIT 1""",
+                payload,
+            ).fetchone()
+        ):
+            raise EventConflict(
+                "이미 저장된 버전과 값이 다릅니다. 정정본은 새 availableAt을 사용하세요."
+            )
+    return inserted

@@ -62,6 +62,8 @@ services:
     volumes:
       - ./runtime/live:/srv/data/live
       - ./runtime/results:/srv/results/live:ro
+      - ./runtime/backfill:/srv/data/backfill
+      - ./runtime/backfill-results:/srv/results/backfill:ro
     secrets: [openai]
     depends_on:
       db: {condition: service_healthy}
@@ -92,6 +94,8 @@ services:
     volumes:
       - ./runtime/live:/srv/data/live:ro
       - ./runtime/results:/srv/results/live
+      - ./runtime/backfill:/srv/data/backfill:ro
+      - ./runtime/backfill-results:/srv/results/backfill
       - ./runtime/demo:/srv/results/demo
     entrypoint: ["python","-m","research.run"]
     command: ["--input","data/live","--out","results/live"]

@@ -1,8 +1,7 @@
 """US overnight reopening study. All bar timestamps are start-labelled and offset-aware."""
 
 from pathlib import Path
-from datetime import timedelta
-import json, math
+import json
 import numpy as np
 import pandas as pd
 from research.factors import factors
@@ -33,6 +32,8 @@ HALVES = (24, 72, 120)
 WINDOW = 60
 ET = "America/New_York"
 HOLIDAYS = {
+    2024: "01-01 01-15 02-19 03-29 05-27 06-19 07-04 09-02 11-28 12-25",
+    2025: "01-01 01-09 01-20 02-17 04-18 05-26 06-19 07-04 09-01 11-27 12-25",
     2026: "01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25",
     2027: "01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24",
     2028: "01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25",
@@ -50,8 +51,8 @@ def calendar(start, end, override=None):
     """An explicit venue calendar supersedes the bundled US holiday approximation."""
     start, end = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
     if override is None:
-        if start.year < 2026 or end.year > 2028:
-            raise ValueError("Provide calendar.csv outside 2026–28")
+        if start.year < min(HOLIDAYS) or end.year > 2028:
+            raise ValueError("Provide calendar.csv outside 2024–28")
         days = pd.bdate_range(start, end)
         days = days[~days.strftime("%Y-%m-%d").isin(HOLDS)]
         times = (days - pd.Timedelta(hours=4)).tz_localize(ET).tz_convert("UTC")
@@ -84,16 +85,20 @@ def validate_bars(bars):
     required = ["ticker", "timestamp", "open", "high", "low", "close", "volume"]
     if set(required) - set(bars):
         raise ValueError("bars.csv needs " + ",".join(required))
-    bars = bars[required].copy()
+    bars = bars[required + (["available_at"] if "available_at" in bars else [])].copy()
     if bars.ticker.isna().any():
         raise ValueError("empty ticker")
     bars["ticker"] = bars.ticker.str.strip().str.upper()
     if not bars.ticker.str.fullmatch(r"[A-Z][A-Z0-9.-]{0,15}").all():
         raise ValueError("ticker")
     bars["timestamp"] = aware(bars.timestamp)
+    end = bars.timestamp + pd.Timedelta(minutes=1)
+    bars["available_at"] = aware(bars.available_at) if "available_at" in bars else end
+    if (bars.available_at < end).any():
+        raise ValueError("Bar available before minute close")
     if (
         not bars.timestamp.dt.floor("min").equals(bars.timestamp)
-        or bars.duplicated(["ticker", "timestamp"]).any()
+        or bars.duplicated(["ticker", "timestamp", "available_at"]).any()
     ):
         raise ValueError("duplicate or unaligned minute")
     for c in required[2:]:
@@ -106,12 +111,14 @@ def validate_bars(bars):
         or (bars.high < bars[["open", "close"]].max(axis=1)).any()
     ):
         raise ValueError("invalid OHLCV")
-    return bars.sort_values(["ticker", "timestamp"])
+    return bars.sort_values(["ticker", "timestamp", "available_at"])
 
 
 def frame(path, name):
     f = path / (name + ".csv")
-    return pd.read_csv(f, dtype={"ticker": str}) if f.exists() else None
+    return (
+        pd.read_csv(f, dtype={"ticker": str, "event_id": str}) if f.exists() else None
+    )
 
 
 def timed(df, key):
@@ -123,23 +130,41 @@ def timed(df, key):
     return df.sort_values(key)
 
 
-def paths(cal, bars, symbols, asof):
+def paths(cal, bars, symbols, asof, versions=None):
+    """Report the latest labels, retaining earlier versions for historical training."""
     samples = []
+    visible = bars[bars.available_at <= asof]
     for symbol in symbols:
-        indexed = bars[bars.ticker == symbol].set_index("timestamp")
+        indexed = (
+            visible[visible.ticker == symbol]
+            .set_index("timestamp")
+            .sort_index(kind="stable")
+        )
         for day in cal[cal.reopen].itertuples():
             idx = pd.date_range(day.open_at, periods=15, freq="min")
-            b = indexed.reindex(idx)
-            completed = idx + pd.Timedelta(minutes=1) <= asof
-            ok = (b.volume > 0) & completed
-            first = b.open.iloc[0] if ok.iloc[0] else np.nan
-            curve = b.close.where(ok) / first - 1
-            if asof < day.open_at + pd.Timedelta(minutes=15):
-                status = "AWAITING" if asof < day.open_at else "TRACKING"
-            else:
-                status = "COMPLETE" if ok.all() else "INCOMPLETE"
-            samples.append(
-                dict(
+            end = day.open_at + pd.Timedelta(minutes=15)
+            group = indexed.loc[idx[0] : idx[-1]].reset_index()
+            # No prediction can train on a session before the 15th minute closes.
+            changes = sorted(
+                group.loc[group.available_at > end, "available_at"].unique()
+            )
+            for until in [*changes, None]:
+                known = (
+                    group[group.available_at < until] if until is not None else group
+                )
+                b = (
+                    known.drop_duplicates("timestamp", keep="last")
+                    .set_index("timestamp")
+                    .reindex(idx)
+                )
+                ok = b.volume > 0
+                first = b.open.iloc[0] if ok.iloc[0] else np.nan
+                curve = b.close.where(ok) / first - 1
+                if asof < end:
+                    status = "AWAITING" if asof < day.open_at else "TRACKING"
+                else:
+                    status = "COMPLETE" if ok.all() else "INCOMPLETE"
+                row = dict(
                     session=day.session,
                     ticker=symbol,
                     status=status,
@@ -147,23 +172,70 @@ def paths(cal, bars, symbols, asof):
                     bars_seen=int(ok.sum()),
                     **dict(zip(TARGET, curve)),
                 )
-            )
+                if until is None:
+                    samples.append(row)
+                elif versions is not None:
+                    versions.setdefault((day.session, symbol), []).append((until, row))
     return pd.DataFrame(
         samples,
         columns=["session", "ticker", "status", "first_open", "bars_seen", *TARGET],
     )
 
 
-def score_history(events):
+def labels_at(rows, cutoff, versions):
+    """Substitute the versions that had not yet been superseded at this cutoff."""
+    if not versions:
+        return rows
+    rows = rows.copy()
+    for row in rows.itertuples():
+        for until, earlier in versions.get((row.session, row.ticker), ()):
+            if cutoff < until:
+                for name in ["status", *TARGET]:
+                    rows.at[row.Index, name] = earlier[name]
+                break
+    return rows
+
+
+def score_history(events, mode="live", delay_minutes=3):
+    if (
+        mode not in {"live", "backfill"}
+        or not isinstance(delay_minutes, int)
+        or delay_minutes < 0
+    ):
+        raise ValueError("Use live or backfill and a nonnegative integer delay")
     if events is None:
+        if mode == "backfill":
+            raise ValueError("Backfill requires events.csv")
         return None
-    ev = timed(events, "available_at")
-    if "scored_at" in ev:
-        ev["ready_at"] = pd.concat([ev.available_at, aware(ev.scored_at)], axis=1).max(
-            axis=1
+    required = {
+        "ticker",
+        "event_id",
+        "available_at",
+        "scored_at",
+        "factor_id",
+        "factor_value",
+        "state",
+    }
+    if required - set(events):
+        raise ValueError(
+            "events.csv requires " + ", ".join(sorted(required - set(events)))
         )
+    if mode == "live" and "timeline" in events and not events.timeline.eq("live").all():
+        raise ValueError("Only live events can enter a live study")
+    ev = timed(events, "available_at")
+    if not ev.ticker.str.fullmatch(r"[A-Z][A-Z0-9.-]{0,15}", na=False).all():
+        raise ValueError("Invalid event ticker")
+    ev["scored_at"] = aware(ev.scored_at)
+    if mode == "backfill":
+        if "published_at" not in ev or ev.published_at.isna().any() or ev.empty:
+            raise ValueError("Backfill requires published_at on every event")
+        ev["published_at"] = aware(ev.published_at)
+        if (ev.published_at > ev.available_at).any():
+            raise ValueError("published_at must not be later than available_at")
+        ev["timeline"] = "backfill"
+        ev["ready_at"] = ev.published_at + pd.Timedelta(minutes=delay_minutes)
     else:
-        ev["ready_at"] = ev.available_at
+        ev["ready_at"] = pd.concat([ev.available_at, ev.scored_at], axis=1).max(axis=1)
     if (
         ev.event_id.isna().any()
         or ev.duplicated(["ticker", "event_id", "factor_id"]).any()
@@ -181,16 +253,125 @@ def score_history(events):
             & ev.factor_id.isin(DER)
             & np.isfinite(ev.factor_value)
         )
-        | ((ev.state == "REVIEW") & ev.factor_value.isna())
+        | (
+            (ev.state == "REVIEW")
+            & ev.factor_id.isin(SEM + DER)
+            & ev.factor_value.isna()
+        )
     )
     if not valid.all():
         raise ValueError("invalid factor state, id or value")
-    return ev.sort_values(["available_at", "ready_at", "event_id"])
+    return ev.sort_values(["ready_at", "event_id"])
 
 
-def daily_panel(cal, symbols, events=None, prices=None, financials=None, coverage=None):
+def news_rows(cal, sym, selected, cover, mode):
+    """Consume each event once, carrying decayed sums across uncovered days."""
+    history = iter(selected.itertuples())
+    event = next(history, None)
+    latest, totals = {}, {}
+    previous = None
+    halves = np.array(HALVES)
+    for day in cal.itertuples():
+        cutoff = day.cutoff_at
+        start = previous if previous is not None else cutoff - pd.Timedelta(hours=24)
+        if previous is not None:
+            decay = np.exp2(-((cutoff - previous).total_seconds() / 3600) / halves)
+            for values in totals.values():
+                values *= decay
+        previous = cutoff
+        ids = set()
+        while event is not None and event.ready_at <= cutoff:
+            base = event.published_at if mode == "backfill" else event.available_at
+            fid = event.factor_id
+            if event.ready_at > start:
+                ids.add(event.event_id)
+            # Late live scores do not supersede a more recent article.
+            key = (base, event.ready_at, event.event_id)
+            if fid not in latest or key > latest[fid][0]:
+                latest[fid] = (key, event)
+            if event.state == "SCORED":
+                age = (cutoff - base).total_seconds() / 3600
+                if fid not in totals:
+                    totals[fid] = np.zeros(len(halves))
+                totals[fid] += event.factor_value * np.exp2(-age / halves)
+            event = next(history, None)
+
+        if cover is None:
+            complete = mode == "backfill" and bool(latest)
+        else:
+            complete = cover.get((sym, str(day.trade_date.date()))) in (
+                True,
+                1,
+                "true",
+                "True",
+            )
+        item = dict(
+            news_complete=bool(complete), event_count=len(ids) if complete else None
+        )
+        if complete:
+            for fid in SEM:
+                if fid in latest and latest[fid][1].state == "REVIEW":
+                    continue
+                for i, h in enumerate(HALVES):
+                    item[f"{fid}_h{h}"] = totals[fid][i] if fid in totals else 0.0
+            for fid in DER:
+                if fid in latest:
+                    row = latest[fid][1]
+                    if row.state == "CALCULATED" and row.ready_at > start:
+                        item[fid] = row.factor_value
+        yield item
+
+
+def daily_panel(
+    cal,
+    symbols,
+    events=None,
+    prices=None,
+    financials=None,
+    coverage=None,
+    *,
+    mode="live",
+    delay_minutes=3,
+):
+    ev = score_history(events, mode, delay_minutes)
+    return build_panel(cal, symbols, ev, prices, financials, coverage, mode)
+
+
+def price_factors(rows, market):
+    """Align by prior trading date. Rebuild rolling history only when late data arrives."""
+    base = rows.assign(date=rows.trade_date)
+    if market.empty:
+        return factors(base)
+    if (market.available_at.dt.tz_convert(ET).dt.date < market.date.dt.date).any():
+        raise ValueError("daily price available before price date")
+    # position i takes the prices for exchange date i-1. A late update to i
+    # can affect subsequent rolling windows but cannot change the saved row i.
+    positions = pd.Series(np.arange(len(rows)), index=rows.trade_date.shift(1))
+    market = market[market.date.isin(positions.index)].copy()
+    market["position"] = market.date.map(positions)
+    market["arrival"] = rows.cutoff_at.searchsorted(market.available_at)
+    values = [
+        c
+        for c in market
+        if c not in FIN_FIELDS
+        and c not in base
+        and c not in {"position", "arrival", "available_at"}
+    ]
+    if market.empty or not values:
+        return factors(base)
+    late = market[market.arrival > market.position]
+    breaks = sorted({0, len(rows), *late.arrival})
+    parts = []
+    for start, end in zip(breaks, breaks[1:]):
+        valid = market[market.arrival <= market.position.clip(lower=start)]
+        snapshot = valid.drop_duplicates("position", keep="last").set_index("position")
+        data = base.iloc[:end].join(snapshot[values])
+        parts.append(factors(data).iloc[start:end])
+    return pd.concat(parts)
+
+
+def build_panel(cal, symbols, ev, prices, financials, coverage, mode):
     """One point-in-time feature row per symbol x exchange trading date, including ordinary days."""
-    ev = score_history(events)
     fin = timed(financials, "available_at")
     prices = timed(prices, "available_at")
     if coverage is not None:
@@ -198,50 +379,15 @@ def daily_panel(cal, symbols, events=None, prices=None, financials=None, coverag
             raise ValueError("duplicate coverage")
         cover = coverage.set_index(["ticker", "trade_date"]).complete.to_dict()
     else:
-        cover = {}
+        cover = None
     if not prices.empty:
         prices["date"] = pd.to_datetime(prices.date)
-        if prices.duplicated(["ticker", "date"]).any():
+        if prices.duplicated(["ticker", "date", "available_at"]).any():
             raise ValueError("duplicate daily price")
     parts = []
     for sym in symbols:
         rows = cal.copy()
         rows["ticker"] = sym
-        if not prices.empty:
-            market = prices.loc[prices.ticker == sym].sort_values("date")
-            if not market.empty:
-                if not market.available_at.is_monotonic_increasing:
-                    raise ValueError("daily bars out of order")
-                if not (
-                    market.available_at.dt.tz_convert(ET).dt.date >= market.date.dt.date
-                ).all():
-                    raise ValueError("daily price available before price date")
-                allowed = [
-                    c
-                    for c in market
-                    if c not in FIN_FIELDS
-                    and c
-                    not in {
-                        "ticker",
-                        "session",
-                        "cutoff_at",
-                        "trade_date",
-                        "open_at",
-                        "reopen",
-                    }
-                ]
-                rows = pd.merge_asof(
-                    rows,
-                    market[allowed],
-                    left_on="cutoff_at",
-                    right_on="available_at",
-                    direction="backward",
-                )
-                fresh = rows.date.eq(cal.trade_date.shift(1))
-                rows.loc[
-                    ~fresh, [c for c in allowed if c not in {"date", "available_at"}]
-                ] = np.nan
-                rows = rows.drop(columns=["available_at", "date"])
         if not fin.empty:
             fs = fin[fin.ticker == sym]
             if fs.available_at.duplicated().any():
@@ -254,61 +400,12 @@ def daily_panel(cal, symbols, events=None, prices=None, financials=None, coverag
                     right_on="available_at",
                     direction="backward",
                 ).drop(columns="available_at")
-        numeric = factors(rows.assign(date=rows.trade_date))
+        market = prices[prices.ticker == sym] if not prices.empty else prices
+        numeric = price_factors(rows, market)
         rows = pd.concat([rows[[*cal.columns, "ticker"]], numeric], axis=1)
         if ev is not None:
             selected = ev[ev.ticker == sym]
-            out = []
-            last_cutoff = None
-            for day in cal.itertuples():
-                # A score exists only once both the event and computation are available.
-                known = selected[selected.ready_at <= day.cutoff_at]
-                item = {}
-                complete = cover.get((sym, str(day.trade_date.date())), False) in (
-                    True,
-                    1,
-                    "true",
-                    "True",
-                )
-                item["news_complete"] = bool(complete)
-                interval_start = (
-                    last_cutoff
-                    if last_cutoff is not None
-                    else day.cutoff_at - pd.Timedelta(hours=24)
-                )
-                last_cutoff = day.cutoff_at
-                item["event_count"] = (
-                    int(
-                        known.loc[known.ready_at > interval_start, "event_id"].nunique()
-                    )
-                    if complete
-                    else None
-                )
-                for fid, group in known.groupby("factor_id"):
-                    if not complete or group.iloc[-1].state == "REVIEW":
-                        continue
-                    group = group[group.state != "REVIEW"]
-                    if fid in SEM:
-                        age = (
-                            day.cutoff_at - group.available_at
-                        ).dt.total_seconds().to_numpy() / 3600
-                        for h in HALVES:
-                            item[f"{fid}_h{h}"] = float(
-                                group.factor_value.to_numpy() @ np.exp2(-age / h)
-                            )
-                    elif group.ready_at.iloc[-1] > interval_start:
-                        item[fid] = float(group.factor_value.iloc[-1])
-                if complete:
-                    pending = set(
-                        known.drop_duplicates("factor_id", keep="last")
-                        .query("state=='REVIEW'")
-                        .factor_id
-                    )
-                    for fid in SEM:
-                        for h in HALVES:
-                            if fid not in pending:
-                                item.setdefault(f"{fid}_h{h}", 0.0)
-                out.append(item)
+            out = list(news_rows(cal, sym, selected, cover, mode))
             rows = pd.concat([rows, pd.DataFrame(out)], axis=1)
             for fid in SEM:
                 k = fid + "_h72"

@@ -7,6 +7,17 @@ from app.extract import Article, process
 from app import database
 
 
+def extract_raw(raw):
+    res = httpx.post(
+        os.getenv("AGENT1_URL", "http://127.0.0.1:8000/v1/extract"),
+        json=raw,
+        timeout=200,
+        trust_env=False,
+    )
+    res.raise_for_status()
+    return res.json()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("input", nargs="?", default="data/samples/extract-v1.json")
@@ -26,14 +37,7 @@ def main():
         sys.stdin.read() if args.input == "-" else Path(args.input).read_text()
     )
     if args.raw:
-        res = httpx.post(
-            os.getenv("AGENT1_URL", "http://127.0.0.1:8000/v1/extract"),
-            json=raw,
-            timeout=200,
-            trust_env=False,
-        )
-        res.raise_for_status()
-        raw = res.json()
+        raw = extract_raw(raw)
     article = Article.model_validate(raw)
     result = process(article, "rag" if args.live else "rules", args.persist)
     print(json.dumps(result, ensure_ascii=False, indent=2))

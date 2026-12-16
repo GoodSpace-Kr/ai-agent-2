@@ -15,7 +15,7 @@
 <script>
 const data=__INPUT__, $=id=>document.getElementById(id), meta=data.meta;
 const pct=x=>x==null?'—':(100*x).toFixed(3)+'%', num=x=>x==null?'—':x.toFixed(3);
-$('demo').textContent=meta.synthetic?'합성 데이터 · 기능 검증용':'입력 CSV 기준';
+$('demo').textContent=(meta.synthetic?'합성 데이터 · ':'')+(meta.mode==='backfill'?'Backfill · 발행 후 '+meta.delay_minutes+'분 가정':'Live · 실제 분석 시각');
 for(const [k,field] of [['date','trade_date'],['ticker','ticker']]){
  for(const s of new Set(data.rows.map(r=>r[field]))) $(k).add(new Option(s,s));
  $(k).onchange=draw;

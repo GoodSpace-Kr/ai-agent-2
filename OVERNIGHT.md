@@ -2,6 +2,69 @@
 
 미국 주식의 Blue Ocean ATS 야간 세션을 기준으로 삼는다. 첫 1분봉 시가부터 15번째 분봉 종가까지의 수익률을 예측한다. 금요일 종가와 첫 거래가의 차이는 여기에 포함하지 않는다. 지난 60거래일 중 주말·공휴일로 거래일 사이에 공백이 생긴 뒤 처음 열린 세션만 학습한다. 하루에 여러 종목이 있으면 모두 같은 학습 또는 평가 구간에 넣는다.
 
+## 주가와 재무제표를 API로 받는 경우
+
+[JSON 수신 명세](docs/API.md)에 따라 공통 DB에 저장한다. `zsh run-research.command --market-db`로 시세와 재무 데이터를 불러온다. 기존 Backfill 명령에도 `--market-db`를 붙일 수 있다. 해당 옵션은 뉴스 입력과 달력을 유지하고, 세 종류의 시장 데이터만 DB 내보내기 결과로 교체한다. 수동 입력 CSV와 병합하지 않는다. 재무 정보를 뉴스 분석에 반영하려면 기사 채점 전에 적재한다.
+
+## Backfill과 Live
+
+기본값은 Live다. 두 모드 모두 거래일별로 개장 5분 전까지 사용할 수 있는 뉴스만 반영한다. 주말 뉴스는 다음 거래일에 합산한다.
+
+| 모드 | 뉴스 사용 시작 시각 | 입력 폴더 | 결과 폴더 |
+|---|---|---|---|
+| Live | 실제 사용 가능 시각 `available_at`과 분석 완료 시각 `scored_at` 중 늦은 시각 | `data/live` | `results/live` |
+| Backfill | 발행 시각 `published_at` + 가상 지연 시간(기본 3분) | `data/backfill` | `results/backfill` |
+
+예를 들어 2025년 1월 3일 12:00 UTC에 발행된 뉴스는 12:03 UTC부터 반영된다. 1월 6일 거래일의 마감은 1월 6일 00:55 UTC다. 00:52:00에 발행된 뉴스까지 포함하고 00:52:01 기사는 다음 거래일로 넘긴다. 반감기는 발행 시점부터 계산한다. `scored_at`은 실제 2026년 분석 시각을 그대로 보존한다.
+
+### 합성 데이터로 먼저 확인하기
+
+    zsh run-research.command --mode backfill --demo
+
+2025년 1월부터 2026년 12월까지 합성 종목 4개의 뉴스와 시세를 생성한다. DB나 유료 API를 호출하지 않는다. `results/backfill_demo/report.html`에서 결과를 확인할 수 있다.
+
+### 과거 기사 일괄 처리
+
+1. README의 초기화 절차로 PostgreSQL과 문서 색인을 준비하고 기존 API와 전송 워커를 새 버전으로 재시작한다. 연구용 Python 환경도 준비한다.
+2. `data/backfill/news.jsonl`에 Agent 1의 extract-v1 JSON을 한 줄에 한 기사씩 넣는다. 각 기사에 시간대가 있는 `publishedAt`이 필수다. 원문이라면 `newsId`, `source`, `publishedAt`, `title`, `content`를 넣고 Agent 1 서버를 실행한다.
+3. 같은 기간의 분봉을 `data/backfill/bars.csv`에 넣으면 백테스트까지 실행한다. 분봉이 없으면 일별 팩터와 시각 기록을 먼저 저장한다. 일봉·재무·달력·수집 기록도 같은 폴더에 넣을 수 있다.
+4. 아래 두 명령 중 입력에 맞는 한 줄을 실행한다. 실제 기사 분석에는 OpenAI 비용이 발생한다.
+
+```bash
+# extract-v1 JSONL
+zsh run-research.command --mode backfill --news data/backfill/news.jsonl
+
+# 원문 JSONL을 Agent 1에 먼저 전달
+zsh run-research.command --mode backfill --news data/backfill/news.jsonl --raw
+```
+
+기사 발행 순서로 분석하고 기사마다 저장한다. 같은 ID·내용의 Backfill 기사는 이전 분석을 재사용한다. 실패하면 같은 명령으로 이어서 실행할 수 있다. 원문 모드는 Agent 1을 다시 호출한다. 같은 ID의 내용이 달라지면 중단한다. 이후 단계에서는 DB에 누적된 Backfill 기사 전체를 `events.csv`로 내보낸다. 이전 기사보다 오래된 뉴스를 뒤늦게 추가해도 기존 기사는 다시 채점하지 않으므로 최초 입력에 전체 이력을 포함하는 편이 좋다.
+
+Backfill은 발행 시점까지 공개된 문서와 재무, 앞서 발행된 Backfill 기사만 검색한다. 기업·관계 근거가 당시 없으면 해당 팩터가 생성되지 않을 수 있다. 현재 모델 자체가 알고 있는 후속 정보까지 제거할 수는 없다. Live와 기사 ID 및 뉴스 검색 이력을 구분하고 Spring 전송과 실시간 예측 API에서 Backfill을 제외한다.
+
+### 이미 채점한 사건으로 재실행
+
+`data/templates/events.csv` 헤더를 사용한다. Backfill은 발행·수신·실제 분석 시각이 모두 필요하다. 예전 Live 데이터는 발행 시각이 원본에 있고 채점 근거가 당시 자료로 제한됐을 때만 재사용한다. 새 내보내기 도구는 기존 기사에서 분석 완료 시각이 없으면 저장 시각을 사용한다.
+
+```bash
+# 필요할 때만 기존 Live DB에서 새 파일로 내보낸다.
+mkdir -p data/backfill
+.venv/bin/python -m scripts.export_factors > data/backfill/live-export.csv
+
+# 사용할 사건 파일을 data/backfill/events.csv로 준비한 뒤 실행한다.
+zsh run-research.command --mode backfill
+zsh run-research.command --mode backfill --delay-minutes 5 --as-of 2026-12-16T12:00:00+09:00 --store
+```
+
+`--news` 없이 실행하면 API 호출 없이 CSV를 다시 계산한다. `--news` 또는 `--store`를 쓰면 PostgreSQL에도 실행별로 저장한다. `--as-of`는 재현할 마지막 시각이다. `coverage.csv`가 없을 때 Backfill은 종목별 첫 사용 가능 사건부터 종료 시점까지 수집이 완료됐다고 가정한다. 누락 구간이 있다면 `coverage.csv`를 제공한다. 이 파일이 있으면 두 모드 모두 `complete=1`인 종목·거래일만 사용한다. Live는 파일이 없으면 뉴스 팩터를 비워 둔다.
+
+| 결과 | PostgreSQL | 내용 |
+|---|---|---|
+| `event_timing.csv` | `agent2.research_events` | 발행·수신·실제 분석·가상 사용 가능 시각(`ready_at`), 사건별 점수 |
+| `daily_factors.csv` | `agent2.daily_factors` | 종목별 거래일 팩터, 사건 수, 수집 상태 |
+| `summary.json` | `agent2.research_runs` | 모드, 지연 시간, 수집 가정, 평가 건수 |
+| `report.html`, `path_estimates.csv` | `agent2.reopen_predictions` | 분봉이 있을 때 재개일별 예측과 실제 수익률 |
+
 ## 1. 가장 작은 입력
 
 프로젝트 루트에서 data/live 폴더를 만들고 data/templates/bars.csv의 첫 줄 아래에 시세를 넣어 data/live/bars.csv로 저장한다. data/templates/bars-example.csv는 합성 종목 SIM1의 하루치 15행이다. 한 파일에 여러 종목과 여러 주를 이어 붙인다. 실제 시세와 예시 파일을 섞지 않는다.
@@ -11,8 +74,8 @@
 
 - timestamp는 분봉의 시작 시각이다. KST +09:00, 미국 동부의 해당 날짜 오프셋 또는 UTC Z가 필수다. 마감 시각으로 표기하는 업체는 1분을 빼고 변환한다.
 - 첫 거래일 직전 저녁 20:00~20:14 미국 동부시간 15개 분봉을 사용한다. 한국 기준 보통 월요일 09:00~09:14 또는 10:00~10:14다. 월요일 미국 휴장이면 화요일로 이동할 수 있다. 평일 중 휴일 공백도 포함한다. 한국의 주간거래 시세가 어떤 거래소 체결인지 확인한다.
-- 개별 종목의 동일 분 중복, 시간대 누락, 불가능한 OHLC는 입력 오류다. 0 거래량·누락 봉은 보간하지 않는다. 한 봉이라도 비면 그 표본은 학습과 오차 평가에서 제외한다. 아직 도착하지 않은 미래 봉은 읽어도 사용하지 않는다.
-- 기본 달력은 2026~2028 미국 정규 거래일을 바탕으로 다음 거래일 전날 20시를 가정한다. 특별 휴장·장애·다른 개장 시각은 data/live/calendar.csv로 덮어쓴다. 이 파일에는 일반 평일을 포함한 모든 거래일의 trade_date,open_at을 오름차순으로 넣는다. 첫 분석일보다 60거래일 이상 앞선 날짜부터 제공한다. 첫 행은 직전 거래일을 알 수 없어 재개일로 쓰지 않는다. 템플릿 외 연도에는 달력이 필수다.
+- 개별 종목의 동일 분·동일 사용 시각 중복, 시간대 누락, 불가능한 OHLC는 입력 오류다. 0 거래량·누락 봉은 보간하지 않는다. 한 봉이라도 비면 그 표본은 학습과 오차 평가에서 제외한다. 아직 도착하지 않은 미래 봉은 읽어도 사용하지 않는다.
+- 기본 달력은 2024~2028 미국 정규 거래일을 바탕으로 다음 거래일 전날 20시를 가정한다. 특별 휴장·장애·다른 개장 시각은 data/live/calendar.csv로 덮어쓴다. 이 파일에는 일반 평일을 포함한 모든 거래일의 trade_date,open_at을 오름차순으로 넣는다. 첫 분석일보다 60거래일 이상 앞선 날짜부터 제공한다. 첫 행은 직전 거래일을 알 수 없어 재개일로 쓰지 않는다. 템플릿 외 연도에는 달력이 필수다. 2024~2025년은 [NYSE 휴장일](https://ir.theice.com/press/news-details/2023/NYSE-Group-Announces-2024-2025-and-2026-Holiday-and-Early-Closings-Calendar/default.aspx)과 [2025년 1월 9일 임시 휴장](https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx)을 반영했다.
 - 기준 시간 출처는 [Blue Ocean ATS의 세션 안내](https://my.blueocean-tech.io/faq/how-does-blue-oceanats-operate)와 [NYSE의 휴장일](https://www.nyse.com/markets/hours-calendars)이다. 수집 업체의 실제 운영 일정을 우선한다.
 
 ## 2. 실행
@@ -38,7 +101,7 @@
 
 Qlib 모드는 DataHandlerLP로 날짜×종목 데이터셋을 처리하고 calc_ic로 개별 팩터와 반감기별 IC·순위 IC를 별도로 출력한다. 두 모드 모두 동일한 Python 연구 코드가 회귀, 가중치, 제거 실험, 반감기별 예측 검증을 담당한다. 기본 연구에서 종목 매수·상위 10개 전략은 실행하지 않는다. 과거 KOSPI 일봉 예제는 research/legacy_daily.py에 분리했다.
 
-## 3. 뉴스와 재무를 추가하는 방법
+## 3. Live에서 뉴스와 재무를 추가하는 방법
 
 bars.csv만 있으면 직전 재개 구간의 5·10·15분 수익률을 입력 변수로 사용한다. 아래 파일은 필요할 때만 data/live에 넣는다. 빈 템플릿을 실데이터 폴더에 일괄로 복사하지 않는다.
 

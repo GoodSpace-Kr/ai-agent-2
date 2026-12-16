@@ -1,13 +1,15 @@
 import os
+from typing import Literal
 from threading import Lock
 from fastapi import FastAPI, HTTPException
 from app.catalog import FACTORS, SYMBOLS
-from app import database, rag
+from app import database, rag, market
 from app.mapping import map_event
 from app.schemas import Event, Result
 from app.extract import Article, process, MODEL
 
-app = FastAPI(title="AI Agent 2 · extract-v1", version="1.0.0")
+app = FastAPI(title="AI Agent 2 · 뉴스, 주가, 재무제표", version="1.1.0")
+app.include_router(market.router)
 MODE = os.getenv("AGENT_MODE", "rag")
 _locks = [Lock() for _ in range(64)]
 
@@ -28,12 +30,23 @@ def factors():
     return list(FACTORS.values())
 
 
-@app.post("/v1/news")
-def news(article: Article, persist: bool = False):
-    """Preview by default. A stored real article is also enqueued for the backend."""
+@app.post(
+    "/v1/news",
+    summary="Agent 1의 extract-v1 기사 분석",
+    responses={
+        409: {"description": "같은 기사 ID에 다른 원본이 저장되어 있음"},
+        503: {"description": "DB 또는 모델 호출 실패"},
+    },
+)
+def news(
+    article: Article,
+    persist: bool = False,
+    timeline: Literal["live", "backfill"] = "live",
+):
+    """기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다."""
     try:
-        with _locks[int(article.key()[:2], 16) % len(_locks)]:
-            return process(article, MODE, persist)
+        with _locks[int(article.key(timeline)[:2], 16) % len(_locks)]:
+            return process(article, MODE, persist, timeline=timeline)
     except database.EventConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
@@ -63,6 +76,6 @@ def latest_reopen():
     if not file.exists():
         raise HTTPException(404, "야간 거래 재개 연구 결과가 없습니다.")
     result = json.loads(file.read_text())
-    if result.get("synthetic") is not False:
+    if result.get("synthetic") is not False or result.get("mode", "live") != "live":
         raise HTTPException(404, "실데이터 결과가 없습니다.")
     return result

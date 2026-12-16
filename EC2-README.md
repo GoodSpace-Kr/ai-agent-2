@@ -102,3 +102,16 @@ scp -i "$HOME/Downloads/agent2.pem" ubuntu@EC2_PUBLIC_IP:~/agent2-ec2/runtime/re
 - [Docker 호스트 포트 제한](https://docs.docker.com/engine/network/port-publishing/)
 - [PyQLib 패키지](https://pypi.org/project/pyqlib/0.9.7/)
 
+
+## 과거 뉴스 Backfill
+
+`bash deploy.sh start`로 새 버전의 API와 워커를 띄운 뒤 `runtime/backfill/`에 뉴스와 선택 입력인 `bars.csv`, `coverage.csv`, `financials.csv` 등을 둔다. [입력 형식과 시간 기준](OVERNIGHT.md#backfill과-live)을 확인한다. 아래 명령 중 하나를 사용한다.
+
+- `bash deploy.sh backfill --news`는 `news.jsonl`의 extract-v1 기사를 시간순으로 분석한다. 원문이라면 `--news --raw`를 사용하고 Agent 1 연결을 준비한다. 두 경우 모두 OpenAI 비용이 발생할 수 있다.
+- `bash deploy.sh backfill --delay-minutes 3`은 준비된 `events.csv`로 재실행한다.
+
+두 명령 모두 `runtime/backfill-results/`와 PostgreSQL에 실행 결과를 저장한다. 분봉이 없으면 일별 팩터와 사건 시각만 저장한다. Live의 입력과 최신 보고서는 유지한다.
+
+## 주가와 재무제표 API
+
+[수신 명세](docs/API.md)에 따라 JSON으로 적재한 뒤 `bash deploy.sh research --market-db` 또는 `bash deploy.sh backfill --market-db`로 연구한다. 두 경우 모두 같은 주가·재무 테이블을 읽는다. 기존 입력 CSV는 보존한다. Backfill 뉴스는 기존 절차로 준비한다.
