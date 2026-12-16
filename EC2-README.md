@@ -115,3 +115,49 @@ scp -i "$HOME/Downloads/agent2.pem" ubuntu@EC2_PUBLIC_IP:~/agent2-ec2/runtime/re
 ## 주가와 재무제표 API
 
 [수신 명세](docs/API.md)에 따라 JSON으로 적재한 뒤 `bash deploy.sh research --market-db` 또는 `bash deploy.sh backfill --market-db`로 연구한다. 두 경우 모두 같은 주가·재무 테이블을 읽는다. 기존 입력 CSV는 보존한다. Backfill 뉴스는 기존 절차로 준비한다.
+
+## 팀원에게 명세와 예시만 공유하기
+
+### 서버 권한이 없는 팀원
+
+`results/team-swagger/index.html` 파일 하나를 팀 전용 저장소나 사내 공유 폴더로 전달한다. 받은 사람은 파일을 내려받아 브라우저에서 열면 된다. 계정·서버·인터넷 연결이 필요 없다. 파일을 받은 사람은 복사할 수 있으므로 공유 대상을 확인한다.
+
+이 문서는 빌드 시점의 `docs/openapi.json`과 `docs/API.md` 예시를 담는다. 운영 서버 배포 버전과 다를 수 있다. [Swagger UI 설정](https://swagger.io/docs/open-source-tools/swagger-ui/usage/configuration/)에서 실행 버튼과 온라인 검증을 끄고 문서의 네트워크 요청을 차단했다. 실행 중인 API나 외부 CDN에 연결하지 않는다. 명세가 바뀌면 프로젝트 루트에서 다음과 같이 다시 생성한다.
+
+```bash
+TEMP_DIR=$(mktemp -d)
+npm pack swagger-ui-dist@5.36.0 --ignore-scripts --pack-destination "$TEMP_DIR"
+tar -xzf "$TEMP_DIR/swagger-ui-dist-5.36.0.tgz" -C "$TEMP_DIR"
+.venv/bin/python -m scripts.team_swagger "$TEMP_DIR/package"
+```
+
+### 기존 EC2 접속 권한이 있는 팀원
+
+중앙에서 한 파일만 관리하려면 EC2에서 문서 전용 정적 웹 서버를 사용한다. 기본 포트는 8003이다. 아래 예시는 SSH 접속이 가능한 Ubuntu 서버와 Docker를 가정한다. [Docker 포트 바인딩](https://docs.docker.com/engine/network/port-publishing/)은 루프백으로 제한한다. 8002와 8003 인바운드 규칙 추가, 운영 API 재배포, 도메인 구매가 필요 없다.
+
+1. 배포 담당자가 맥에서 HTML만 전송한다. 키 경로와 EC2 주소를 실제 값으로 바꾼다.
+
+```bash
+KEY="$HOME/Downloads/agent2.pem"
+HOST="ubuntu@EC2_PUBLIC_IP"
+ssh -i "$KEY" "$HOST" 'mkdir -p "$HOME/agent2-team-docs"'
+scp -i "$KEY" results/team-swagger/index.html "$HOST:~/agent2-team-docs/index.next"
+ssh -i "$KEY" "$HOST" 'cd "$HOME/agent2-team-docs" && chmod 644 index.next && mv index.next index.html'
+```
+
+2. EC2에서 최초 한 번만 실행한다. 다음 업데이트부터는 1단계만 반복한다. 이 컨테이너에는 HTML 디렉터리만 연결하며 API 프록시와 DB 설정은 없다.
+
+```bash
+sudo docker run -d --name agent2-team-docs --restart unless-stopped \
+  -p 127.0.0.1:8003:80 \
+  -v "$HOME/agent2-team-docs:/usr/share/nginx/html:ro" nginx:alpine
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8003/
+```
+
+3. 이미 SSH 권한이 있는 팀원이 각자의 계정과 키로 터널을 연다. 터널이 연결된 동안 [팀 전용 Swagger](http://127.0.0.1:18003/)에 접속한다. 접속 경로는 루트 `/`다.
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18003:127.0.0.1:8003 USER@EC2_PUBLIC_IP
+```
+
+읽기 전용 설정의 적용 범위는 문서 화면이다. 기존 서버 계정의 권한을 제한하는 기능은 없다. 문서 열람만 필요한 사람에게 EC2 계정이나 운영 키를 제공하지 않는다.

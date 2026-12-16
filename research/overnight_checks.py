@@ -115,6 +115,12 @@ class NightTests(unittest.TestCase):
             )
             self.assertTrue((x.status == "COMPLETE").all())
             feat = ["prev_5m", "prev_10m", "prev_15m"]
+            self.assertEqual(
+                stats["features"], [f"F{i:02d}" for i in range(1, 81)] + feat
+            )
+            # With only minute bars the other candidates remain unobserved.
+            trained = pd.read_csv(path / "out/weights.csv")
+            self.assertEqual(set(trained.factor_id), set(feat))
             first = evaluate(x, feat)
             last = x.session.max()
             train = x[(x.session < last) & (x.session >= last - 60)]
@@ -251,6 +257,7 @@ class BackfillTests(unittest.TestCase):
             )
             bars = pd.read_csv(DATA / "bars.csv")
             bars.to_csv(src / "bars.csv", index=False)
+            (src / "prices.csv").write_bytes((DATA / "prices.csv").read_bytes())
             ev = pd.read_csv(DATA / "events.csv")
             ev["published_at"] = ev.available_at
             ev["available_at"] = ev["scored_at"] = "2026-12-16T01:01:00Z"
@@ -258,7 +265,9 @@ class BackfillTests(unittest.TestCase):
             stats = study(src, out, pd.Timestamp("2026-12-15T22:00Z"), mode="backfill")
             self.assertGreater(stats["test_rows"], 0)
             self.assertEqual(stats["mode"], "backfill")
-            self.assertIn("F76", set(pd.read_csv(out / "weights.csv").factor_id))
+            trained = set(pd.read_csv(out / "weights.csv").factor_id)
+            self.assertTrue({"F03", "F20", "F76"} <= trained)
+            self.assertNotIn("F46", trained)  # No financials in this run.
 
 
 class MarketRevisionTests(unittest.TestCase):

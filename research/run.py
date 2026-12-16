@@ -233,22 +233,16 @@ def main():
     parser.add_argument("--as-of", help="Offset-aware timestamp, defaults to now")
     parser.add_argument(
         "--features",
-        default=",".join(DEFAULT),
-        help="Comma-separated factor IDs or all",
+        default="all",
+        help="Comma-separated factor IDs or all (default: all catalog factors)",
     )
     parser.add_argument("--qlib", action="store_true")
     parser.add_argument(
         "--market-db", action="store_true", help="Read the exported market/ DB snapshot"
     )
     args = parser.parse_args()
-    features = (
-        [f"F{i:02d}" for i in range(1, 81)]
-        if args.features == "all"
-        else args.features.split(",")
-    )
-    if len(features) != len(set(features)) or not set(features) <= {
-        f"F{i:02d}" for i in range(1, 81)
-    }:
+    features = DEFAULT if args.features == "all" else args.features.split(",")
+    if len(features) != len(set(features)) or not set(features).issubset(DEFAULT):
         raise SystemExit("Use distinct F01 to F80")
     stamp = (
         aware(pd.Series([args.as_of])).iloc[0]

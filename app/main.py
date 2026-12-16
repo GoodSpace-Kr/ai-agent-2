@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from app.catalog import FACTORS, SYMBOLS
 from app import database, rag, market
 from app.mapping import map_event
-from app.schemas import Event, Result
+from app.schemas import Event, Result, NewsResponse
 from app.extract import Article, process, MODEL
 
 app = FastAPI(title="AI Agent 2 · 뉴스, 주가, 재무제표", version="1.1.0")
@@ -34,6 +34,7 @@ def factors():
     "/v1/news",
     summary="Agent 1의 extract-v1 기사 분석",
     responses={
+        200: {"model": NewsResponse, "description": "분석 결과 및 Live 종목별 예상 수익률"},
         409: {"description": "같은 기사 ID에 다른 원본이 저장되어 있음"},
         503: {"description": "DB 또는 모델 호출 실패"},
     },
@@ -43,7 +44,11 @@ def news(
     persist: bool = False,
     timeline: Literal["live", "backfill"] = "live",
 ):
-    """기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다."""
+    """기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다.
+
+    Live의 returnForecast.predictions는 다음 야간 거래 재개 후 15분간의 종목별 예상 수익률입니다.
+    expectedReturn은 소수 단위(0.012 = +1.2%)이며 계산할 수 없으면 null과 사유를 반환합니다.
+    """
     try:
         with _locks[int(article.key(timeline)[:2], 16) % len(_locks)]:
             return process(article, MODE, persist, timeline=timeline)

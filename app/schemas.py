@@ -13,6 +13,40 @@ class StrictModel(BaseModel):
     )
 
 
+class ReturnPrediction(StrictModel):
+    ticker: Symbol
+    expectedReturn: float | None = Field(
+        description="첫 시가 대비 15분 누적 예상 수익률. 0.012는 +1.2%, 계산 불가 시 null"
+    )
+    imputedFactors: list[str] | None = None
+    priceDate: str | None = None
+    reason: str | None = None
+
+
+class ReturnForecast(StrictModel):
+    target: Literal["BOATS_15M"]
+    provisional: Literal[True]
+    asOf: AwareDatetime
+    tradeDate: str | None = None
+    openAt: AwareDatetime | None = None
+    cutoffAt: AwareDatetime | None = None
+    runId: str | None = None
+    weightsDate: str | None = None
+    reason: str | None = None
+    predictions: list[ReturnPrediction]
+
+
+class NewsResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    batchId: str
+    timeline: Literal["live", "backfill"]
+    persisted: bool
+    events: list[dict]
+    returnForecast: ReturnForecast | None = Field(
+        None, description="Live 기사 분석 시점의 잠정 예측. Backfill은 제외"
+    )
+
+
 class Revision(StrictModel):
     """Both observations refer to the same scope, unit and fiscal period."""
 

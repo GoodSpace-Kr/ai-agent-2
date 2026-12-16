@@ -384,6 +384,10 @@ def process(article, mode, persist=False, now=None, *, timeline="live"):
         persisted=persist,
         events=results,
     )
+    if timeline == "live":
+        from app.forecast import forecast
+
+        result["returnForecast"] = forecast(result)
     if persist:
         return database.commit_article(article, result, pending)
     return result

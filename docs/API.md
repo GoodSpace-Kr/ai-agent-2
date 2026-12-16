@@ -181,6 +181,42 @@
 - `persist` 기본값은 `false`다. `persist=true`는 rag 모드의 실제 기사만 저장한다. 미리보기에도 모델 사용료가 발생할 수 있다.
 - 성공 시 HTTP 200으로 `batchId`, `timeline`, `availableAt`, `scoredAt`, `persisted`와 `events[].mappings` 등을 반환한다. 중복 ID에 다른 원문이 오면 409, 입력 오류는 422, DB·모델 오류는 503이다.
 
+### Live 예상 수익률
+
+새 Live 기사의 응답에는 아래와 같은 `returnForecast`가 추가된다. 예시는 가상 데이터이며, 기존 기사 분석 필드는 생략했다.
+
+```json
+{
+  "returnForecast": {
+    "target": "BOATS_15M",
+    "provisional": true,
+    "asOf": "2026-12-20T23:00:00+00:00",
+    "tradeDate": "2026-12-21",
+    "openAt": "2026-12-21T01:00:00+00:00",
+    "cutoffAt": "2026-12-21T00:55:00+00:00",
+    "runId": "example-backfill-run",
+    "weightsDate": "2026-12-14",
+    "predictions": [
+      {
+        "ticker": "NVDA",
+        "expectedReturn": 0.012,
+        "priceDate": "2026-12-18",
+        "imputedFactors": ["F48"],
+        "reason": null
+      }
+    ]
+  }
+}
+```
+
+- `expectedReturn`은 주말·휴장 이후 첫 야간 거래의 첫 시가부터 15번째 1분봉 종가까지의 누적 수익률이다. 0.012는 +1.2%다. 예측 마감은 거래 재개 5분 전이며 마감을 넘긴 기사는 다음 재개일을 대상으로 한다.
+- `asOf`(분석 완료 시각)까지 확인된 Live 기사와 이번 기사, 공통 DB의 최신 일봉·재무제표와 직전 재개일 분봉을 사용한다. 기사에 매핑된 종목별 잠정치이며, 개별 기사만의 효과나 확정 수익률을 뜻하지 않는다. 새 기사 없이 시간이 지나도 자동 갱신되지 않는다.
+- 실데이터 Backfill 중 평가 표본이 있는 실행에서 가장 최근 날짜의 Ridge 가중치 한 세트를 가져온다. 같은 날짜면 나중에 저장한 실행을 쓴다. `runId`와 `weightsDate`로 확인할 수 있다. 모델 성능 기준을 통과했다는 의미는 아니다.
+- Live 전용 가산점은 없다. 의미 기반 뉴스 점수는 Live의 경우 `availableAt`, Backfill은 `publishedAt`부터 예측 마감까지 72시간마다 절반으로 감소한다. 학습된 팩터별 계수는 별도로 적용한다.
+- 개별 기사 응답은 뉴스 수집 완료를 가정하지 않는다. 관측되지 않은 입력은 학습 시 중앙값으로 대체하고 `imputedFactors`에 표시한다. 일괄 연구의 `coverage.csv` 규칙은 그대로 유지한다.
+- 가중치가 없거나 입력을 전부 대체해야 한다면 `expectedReturn`은 `null`이다. 전체 사유는 `returnForecast.reason`(예: `NO_BACKFILL_WEIGHTS`, `NOT_REAL_NEWS`, `NO_UPCOMING_SESSION`, `FORECAST_UNAVAILABLE`), 종목별 사유는 `predictions[].reason`(`NO_INPUTS`)에서 확인한다. 매핑된 종목이 없으면 빈 배열과 `NO_MAPPED_TICKER`를 반환한다.
+- `persist=true`인 Live 요청은 예측도 기사와 함께 저장하고 Spring으로 전송한다. 재전송 시 최초 결과를 그대로 반환하므로 변경 전 저장된 기사에는 이 필드가 없을 수 있다. Backfill 요청에는 추가하지 않는다.
+
 ## 7. 연동과 연구 실행
 
 신규 설치 및 기존 DB 업데이트 시 [스키마](../db/schema.sql)를 먼저 적용한다. 기존 기동 스크립트가 초기화할 때도 적용한다. 과거 `backfill_financials` 테이블이 있으면 공통 테이블에 없는 키만 복사한다. 키가 겹치면 기존 공통 값을 유지하며 원본 테이블도 보존한다.

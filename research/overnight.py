@@ -264,7 +264,7 @@ def score_history(events, mode="live", delay_minutes=3):
     return ev.sort_values(["ready_at", "event_id"])
 
 
-def news_rows(cal, sym, selected, cover, mode):
+def news_rows(cal, sym, selected, cover, mode, *, observed_only=False):
     """Consume each event once, carrying decayed sums across uncovered days."""
     history = iter(selected.itertuples())
     event = next(history, None)
@@ -308,8 +308,12 @@ def news_rows(cal, sym, selected, cover, mode):
         item = dict(
             news_complete=bool(complete), event_count=len(ids) if complete else None
         )
-        if complete:
+        # An article preview has no full-day coverage guarantee. Leave unseen
+        # factors missing rather than assuming that no news means a zero score.
+        if complete or observed_only:
             for fid in SEM:
+                if observed_only and fid not in totals:
+                    continue
                 if fid in latest and latest[fid][1].state == "REVIEW":
                     continue
                 for i, h in enumerate(HALVES):

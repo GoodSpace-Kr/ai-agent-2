@@ -4,9 +4,9 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import Ridge, LinearRegression
-from research.overnight import TARGET, WINDOW, HALVES, SEM, labels_at
+from research.overnight import CATALOG, TARGET, WINDOW, HALVES, SEM, labels_at
 
-DEFAULT = ["F01", "F02", "F11", "F46", "F48", "F61", "F76", "F79", "F80"]
+DEFAULT = sorted(factor["factor_id"] for factor in CATALOG)
 KEY = ["trade_date", "ticker"]
 MIN_DATES = 5
 MIN_ROWS = 10

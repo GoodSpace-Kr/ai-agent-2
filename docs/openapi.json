@@ -232,7 +232,7 @@
     "/v1/news": {
       "post": {
         "summary": "Agent 1의 extract-v1 기사 분석",
-        "description": "기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다.",
+        "description": "기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다.\n\nLive의 returnForecast.predictions는 다음 야간 거래 재개 후 15분간의 종목별 예상 수익률입니다.\nexpectedReturn은 소수 단위(0.012 = +1.2%)이며 계산할 수 없으면 null과 사유를 반환합니다.",
         "operationId": "news_v1_news_post",
         "parameters": [
           {
@@ -272,10 +272,12 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "분석 결과 및 Live 종목별 예상 수익률",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsResponse"
+                }
               }
             }
           },
@@ -1068,6 +1070,54 @@
         ],
         "title": "MinutePrice"
       },
+      "NewsResponse": {
+        "properties": {
+          "batchId": {
+            "type": "string",
+            "title": "Batchid"
+          },
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "live",
+              "backfill"
+            ],
+            "title": "Timeline"
+          },
+          "persisted": {
+            "type": "boolean",
+            "title": "Persisted"
+          },
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "returnForecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnForecast"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live 기사 분석 시점의 잠정 예측. Backfill은 제외"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "batchId",
+          "timeline",
+          "persisted",
+          "events"
+        ],
+        "title": "NewsResponse"
+      },
       "Receipt": {
         "properties": {
           "received": {
@@ -1266,6 +1316,173 @@
           "mappings"
         ],
         "title": "Result"
+      },
+      "ReturnForecast": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "const": "BOATS_15M",
+            "title": "Target"
+          },
+          "provisional": {
+            "type": "boolean",
+            "const": true,
+            "title": "Provisional"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Asof"
+          },
+          "tradeDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tradedate"
+          },
+          "openAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openat"
+          },
+          "cutoffAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cutoffat"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runid"
+          },
+          "weightsDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weightsdate"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "predictions": {
+            "items": {
+              "$ref": "#/components/schemas/ReturnPrediction"
+            },
+            "type": "array",
+            "title": "Predictions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target",
+          "provisional",
+          "asOf",
+          "predictions"
+        ],
+        "title": "ReturnForecast"
+      },
+      "ReturnPrediction": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+            "title": "Ticker"
+          },
+          "expectedReturn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedreturn",
+            "description": "첫 시가 대비 15분 누적 예상 수익률. 0.012는 +1.2%, 계산 불가 시 null"
+          },
+          "imputedFactors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imputedfactors"
+          },
+          "priceDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricedate"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticker",
+          "expectedReturn"
+        ],
+        "title": "ReturnPrediction"
       },
       "Revision": {
         "properties": {

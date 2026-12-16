@@ -6,3 +6,5 @@ python-dotenv>=1.0,<2
 psycopg[binary]>=3.2,<4
 
 tzdata>=2024.1
+numpy>=1.26,<3
+pandas>=2.1,<3
