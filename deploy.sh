@@ -13,7 +13,10 @@ if [[ ! -f .env ]]; then
   printf 'POSTGRES_PASSWORD=%s\nAPP_UID=%s\nAPP_GID=%s\n' "$(openssl rand -hex 32)" "$(id -u)" "$(id -g)" > .env
 fi
 chmod 600 .env
-dc(){ sudo docker compose -f compose.ec2.yaml --env-file .env "$@"; }
+source ops/compose-options.sh
+dc(){
+  sudo env "AGENT2_PRIVATE_IP=$private_ip" docker compose "${compose_files[@]}" --env-file .env "$@"
+}
 dc --profile batch config --quiet
 case "${1:-help}" in
   start)

@@ -7,6 +7,7 @@ mkdir -p runtime/{live,results,secrets}
 printf 'ci-placeholder\n' > runtime/secrets/openai
 dc() { docker compose -p "agent2-ci-$GITHUB_RUN_ID" -f compose.ec2.yaml --profile batch "$@"; }
 dc config --quiet
+bash ops/check-bindings.sh
 trap 'dc down --volumes --remove-orphans' EXIT
 dc build api backend research qlib
 dc up -d --wait --wait-timeout 200 db

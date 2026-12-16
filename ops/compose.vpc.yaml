@@ -1,0 +1,5 @@
+# Optional second binding for the API. Keep the loopback health check.
+services:
+  api:
+    ports:
+      - "${AGENT2_PRIVATE_IP:?missing private IPv4}:8002:8002"

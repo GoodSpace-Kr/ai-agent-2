@@ -85,6 +85,10 @@ bash ops/package.sh "$HOME/Downloads/agent2-ec2.tar.gz"
 | RELEASE_BUCKET | S3 버킷 이름만 입력 |
 | AUTO_DEPLOY | 처음에는 만들지 않거나 false로 지정 |
 
+### 기존 사설망 API 주소 유지
+
+기본 바인딩은 루프백이다. 기존 서버가 VPC 내부에서도 API를 제공한다면 첫 자동 배포 전에 서버의 `~/agent2-ec2/runtime/api-private-ip` 파일에 해당 인스턴스에 할당된 사설 IPv4 한 개를 적는다. 이후 배포마다 API 8002에만 이 주소를 추가한다. Spring 8082는 루프백으로 유지하며 PostgreSQL은 호스트에 게시하지 않는다. 보안 그룹은 별도로 관리한다. 설정을 끄려면 해당 파일을 치운 뒤 재배포한다.
+
 ## 5. 배포와 장애 대응
 
 **Actions → Agent 2 → Run workflow → main**으로 수동 배포한다. verify가 성공하면 현재 main의 소스 묶음을 S3에 올린다. SSM이 EC2에서 체크섬을 확인한 뒤 DB를 백업하고 서비스를 다시 빌드해 시작한다. 두 API의 상태를 확인한 뒤 성공한 버전을 `~/agent2-current`로 연결한다. 재색인 과정에 OpenAI 비용이 발생할 수 있다. 서버에서 다시 빌드하는 동안 일시 중단이 생길 수 있다. Qlib 연구 작업은 요청할 때 따로 실행한다.
