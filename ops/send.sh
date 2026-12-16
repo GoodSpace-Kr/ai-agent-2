@@ -23,7 +23,9 @@ mkdir "$dest"
 cd "$dest"
 aws s3 cp "$URI" release.tar.gz --region "$REGION" --only-show-errors
 echo "$DIGEST  release.tar.gz" | sha256sum -c -
-tar xzf release.tar.gz
+# Docker COPY preserves modes but assigns root ownership. Make only the
+# packaged source readable by the non-root image user inside the private release.
+(umask 022; tar xzf release.tar.gz)
 cd agent2-ec2
 ln -s "$base/.env" .env
 ln -s "$base/runtime" runtime
