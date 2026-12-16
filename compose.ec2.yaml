@@ -1,0 +1,121 @@
+name: agent2-ec2
+
+x-app: &app
+  image: agent2-api:ec2
+  build:
+    context: .
+    dockerfile: Dockerfile.api
+  user: "${APP_UID:-1000}:${APP_GID:-1000}"
+  init: true
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+
+x-db-env: &db-env
+  DATABASE_URL: postgresql://agent2:${POSTGRES_PASSWORD:?run deploy.sh}@db:5432/agent2
+  FACTOR_BACKEND_URL: http://backend:8082/v1/batches
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agent2
+      POSTGRES_DB: agent2
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent2 -d agent2"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    image: agent2-spring:ec2
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/agent2
+      SPRING_DATASOURCE_USERNAME: agent2
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy.sh}
+    ports: ["127.0.0.1:8082:8082"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:8082/health"]
+      interval: 8s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8002:8002"]
+    environment:
+      <<: *db-env
+      AGENT_MODE: rag
+      OPENAI_KEY_FILE: /run/secrets/openai
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      AGENT1_URL: ${AGENT1_URL:-http://agent1:8000/v1/extract}
+    volumes:
+      - ./runtime/live:/srv/data/live
+      - ./runtime/results:/srv/results/live:ro
+    secrets: [openai]
+    depends_on:
+      db: {condition: service_healthy}
+      backend: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3).read()"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *app
+    environment: *db-env
+    command: ["python","-m","scripts.ec2_worker"]
+    depends_on:
+      api: {condition: service_healthy}
+      backend: {condition: service_healthy}
+
+  research:
+    profiles: [batch]
+    image: agent2-research:ec2
+    build:
+      context: .
+      dockerfile: Dockerfile.research
+      target: ml
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    network_mode: none
+    volumes:
+      - ./runtime/live:/srv/data/live:ro
+      - ./runtime/results:/srv/results/live
+      - ./runtime/demo:/srv/results/demo
+    entrypoint: ["python","-m","research.run"]
+    command: ["--input","data/live","--out","results/live"]
+
+  qlib:
+    profiles: [batch]
+    image: agent2-qlib:ec2
+    build:
+      context: .
+      dockerfile: Dockerfile.research
+      target: qlib
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    network_mode: none
+    volumes:
+      - ./runtime/live:/srv/data/live:ro
+      - ./runtime/results:/srv/results/live
+      - ./runtime/demo-qlib:/srv/results/demo
+    entrypoint: ["python","-m","research.run"]
+    command: ["--input","data/live","--out","results/live","--qlib"]
+
+volumes:
+  pgdata:
+
+secrets:
+  openai:
+    file: ./runtime/secrets/openai
+

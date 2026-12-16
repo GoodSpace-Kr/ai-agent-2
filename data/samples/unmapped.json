@@ -1,0 +1,13 @@
+{
+  "event_id": "demo-003",
+  "published_at": "2026-12-15T11:00:00Z",
+  "available_at": "2026-12-15T11:03:00Z",
+  "as_of": "2026-12-15T14:00:00Z",
+  "event_type": "other",
+  "companies": [],
+  "topic": "other",
+  "summary": "가상 예시. 행사 무대의 배경색을 공개했다.",
+  "source_ids": [
+    "sample-doc-003"
+  ]
+}

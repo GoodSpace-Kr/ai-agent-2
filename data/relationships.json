@@ -1,0 +1,29 @@
+[
+  {
+    "doc_id": "nvda-meta-infrastructure",
+    "available_at": "2026-12-14T00:00:00Z",
+    "customer": "META",
+    "supplier": "NVDA",
+    "topic": "ai_infrastructure",
+    "text": "Meta와 NVIDIA가 데이터센터용 GPU 및 네트워킹 장비를 포함한 AI 인프라 협력을 발표했다.",
+    "source_url": "https://nvidianews.nvidia.com/news/meta-builds-ai-infrastructure-with-nvidia/"
+  },
+  {
+    "doc_id": "meta-nvda-gpu-20260217",
+    "available_at": "2026-02-18T12:00:00Z",
+    "customer": "META",
+    "supplier": "NVDA",
+    "topic": "gpu",
+    "text": "Meta의 데이터센터용 NVIDIA GPU 도입 협력. 구체적인 추가 주문액은 추정하지 않는다.",
+    "source_url": "https://nvidianews.nvidia.com/news/meta-builds-ai-infrastructure-with-nvidia/"
+  },
+  {
+    "doc_id": "azure-nvda-gpu-20230321",
+    "customer": "MSFT",
+    "supplier": "NVDA",
+    "topic": "gpu",
+    "available_at": "2023-03-22T12:00:00Z",
+    "source_url": "https://nvidianews.nvidia.com/news/nvidia-hopper-gpus-expand-reach-as-demand-for-ai-grows",
+    "text": "Microsoft Azure의 ND H100 v5 가상 머신에 NVIDIA H100 GPU가 사용된다."
+  }
+]

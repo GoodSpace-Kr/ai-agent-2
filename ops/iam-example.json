@@ -1,0 +1,29 @@
+{
+  "githubTrustPolicy": {
+    "Version": "2012-10-17",
+    "Statement": [{
+      "Effect": "Allow",
+      "Principal": {"Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"},
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {"StringEquals": {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+        "token.actions.githubusercontent.com:sub": "repo:OWNER@OWNER_ID/ai-agent-2@REPO_ID:ref:refs/heads/main"
+      }}
+    }]
+  },
+  "githubPermissions": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::BUCKET/agent2/*"},
+      {"Effect": "Allow", "Action": "ssm:SendCommand", "Resource": [
+        "arn:aws:ssm:REGION::document/AWS-RunShellScript",
+        "arn:aws:ec2:REGION:ACCOUNT_ID:instance/INSTANCE_ID"
+      ]},
+      {"Effect": "Allow", "Action": "ssm:GetCommandInvocation", "Resource": "*"}
+    ]
+  },
+  "ec2ReadRelease": {
+    "Version": "2012-10-17",
+    "Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::BUCKET/agent2/*"}]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "event_id": "demo-001",
+  "published_at": "2026-12-15T11:00:00Z",
+  "available_at": "2026-12-15T11:03:00Z",
+  "as_of": "2026-12-15T14:00:00Z",
+  "event_type": "product_launch",
+  "companies": [
+    "TSLA"
+  ],
+  "topic": "electric_vehicle",
+  "summary": "가상 예시. 테슬라가 새 전기차를 출시했다.",
+  "source_ids": [
+    "sample-doc-001"
+  ]
+}

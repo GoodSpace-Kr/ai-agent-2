@@ -1,0 +1,62 @@
+[
+  {
+    "event_id": "reference:azure-h100",
+    "published_at": "2023-03-21T00:00:00Z",
+    "available_at": "2023-03-22T12:00:00Z",
+    "as_of": "2023-03-22T12:00:00Z",
+    "event_type": "reference_announcement",
+    "companies": [
+      "MSFT"
+    ],
+    "topic": "gpu",
+    "summary": "Microsoft Azure가 NVIDIA H100을 활용하는 ND H100 v5 가상 머신을 비공개 미리보기로 소개했다.",
+    "source_ids": [
+      "https://nvidianews.nvidia.com/news/nvidia-hopper-gpus-expand-reach-as-demand-for-ai-grows"
+    ]
+  },
+  {
+    "event_id": "reference:meta-capex-2025",
+    "published_at": "2025-01-29T00:00:00Z",
+    "available_at": "2025-01-30T12:00:00Z",
+    "as_of": "2025-01-30T12:00:00Z",
+    "event_type": "reference_announcement",
+    "companies": [
+      "META"
+    ],
+    "topic": "capex",
+    "summary": "Meta는 2025년 전체 자본지출 전망을 600억~650억 달러 범위로 제시했다. AI 전용 예산은 아니다.",
+    "source_ids": [
+      "https://investor.atmeta.com/investor-news/press-release-details/2025/Meta-Reports-Fourth-Quarter-and-Full-Year-2024-Results/"
+    ]
+  },
+  {
+    "event_id": "reference:tesla-2025-q4",
+    "published_at": "2026-01-02T00:00:00Z",
+    "available_at": "2026-01-03T12:00:00Z",
+    "as_of": "2026-01-03T12:00:00Z",
+    "event_type": "reference_announcement",
+    "companies": [
+      "TSLA"
+    ],
+    "topic": "electric_vehicle",
+    "summary": "Tesla의 2025년 4분기 차량 인도량은 418,227대, 에너지 저장 제품 배치량은 14.2GWh였다.",
+    "source_ids": [
+      "https://ir.tesla.com/press-release/tesla-fourth-quarter-2025-production-deliveries-deployments"
+    ]
+  },
+  {
+    "event_id": "reference:nvda-meta-2026",
+    "published_at": "2026-02-17T00:00:00Z",
+    "available_at": "2026-02-18T12:00:00Z",
+    "as_of": "2026-02-18T12:00:00Z",
+    "event_type": "reference_announcement",
+    "companies": [
+      "NVDA"
+    ],
+    "topic": "ai_infrastructure",
+    "summary": "NVIDIA는 Meta와 AI 인프라 분야에서 여러 세대의 제품에 걸쳐 다년간 협력한다고 발표했다.",
+    "source_ids": [
+      "https://nvidianews.nvidia.com/news/meta-builds-ai-infrastructure-with-nvidia/"
+    ]
+  }
+]

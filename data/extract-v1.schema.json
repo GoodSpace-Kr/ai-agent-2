@@ -1,0 +1,214 @@
+{
+  "$defs": {
+    "Record": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "CAPEX_CHANGE",
+            "PURCHASE_CHANGE",
+            "DELIVERY_CHANGE",
+            "FACILITY_EXPANSION",
+            "EARNINGS",
+            "PRODUCT",
+            "REGULATION",
+            "SUPPLY",
+            "OTHER"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "subject": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Subject",
+          "type": "string"
+        },
+        "related": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Related",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "PLANNED",
+            "OBSERVED",
+            "RUMOR",
+            "UNKNOWN"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "UP",
+            "DOWN",
+            "UNCHANGED",
+            "UNKNOWN"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Topic"
+        },
+        "previousText": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Previoustext"
+        },
+        "newText": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Newtext"
+        },
+        "periodText": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Periodtext"
+        },
+        "evidence": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "subject",
+        "related",
+        "status",
+        "direction",
+        "topic",
+        "previousText",
+        "newText",
+        "periodText",
+        "evidence"
+      ],
+      "title": "Record",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "newsId": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Newsid",
+      "type": "string"
+    },
+    "source": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Source",
+      "type": "string"
+    },
+    "version": {
+      "const": "extract-v1",
+      "title": "Version",
+      "type": "string"
+    },
+    "model": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Model",
+      "type": "string"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/Record"
+      },
+      "maxItems": 8,
+      "title": "Events",
+      "type": "array"
+    },
+    "publishedAt": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Publishedat"
+    },
+    "availableAt": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Availableat"
+    },
+    "inputHash": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Inputhash"
+    }
+  },
+  "required": [
+    "newsId",
+    "source",
+    "version",
+    "model",
+    "events"
+  ],
+  "title": "Article",
+  "type": "object"
+}

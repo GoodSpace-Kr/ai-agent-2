@@ -1,0 +1,18 @@
+{
+  "symbol": "NVDA",
+  "name": "NVIDIA",
+  "documents": [
+    {
+      "doc_id": "profile-NVDA",
+      "available_at": "2026-12-14T00:00:00Z",
+      "text": "데이터센터 GPU, AI 인프라, 네트워킹 장비",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm"
+    },
+    {
+      "doc_id": "context-nvda-meta-2026",
+      "available_at": "2026-02-18T12:00:00Z",
+      "source_url": "https://nvidianews.nvidia.com/news/meta-builds-ai-infrastructure-with-nvidia/",
+      "text": "NVDA · NVIDIA는 Meta와 AI 인프라 분야에서 여러 세대의 제품에 걸쳐 다년간 협력한다고 발표했다."
+    }
+  ]
+}

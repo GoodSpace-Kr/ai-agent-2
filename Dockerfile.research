@@ -1,0 +1,16 @@
+FROM python:3.11-slim-bookworm AS ml
+ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+WORKDIR /srv
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 tzdata && rm -rf /var/lib/apt/lists/*
+COPY research/requirements.txt /tmp/research.txt
+RUN python -m pip install --no-cache-dir -r /tmp/research.txt 'numpy>=1.26,<2'
+COPY research/ research/
+COPY data/ data/
+RUN python -m unittest research.checks research.overnight_checks -q
+USER 1000:1000
+
+FROM ml AS qlib
+USER root
+RUN python -m pip install --no-cache-dir -r /tmp/research.txt 'numpy>=1.26,<2' 'pyqlib==0.9.7' && python -m pip check
+USER 1000:1000
+RUN python -c 'from qlib.data.dataset.handler import DataHandlerLP; from qlib.contrib.eva.alpha import calc_ic; assert hasattr(DataHandlerLP, "from_df")'

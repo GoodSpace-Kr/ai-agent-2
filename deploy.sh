@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+if [ "$(id -u)" = 0 ]; then echo 'Run as ubuntu, without sudo. Only Docker commands use sudo.' >&2; exit 1; fi
+if [ "$(uname -m)" != x86_64 ] || [ "$(uname -s)" != Linux ]; then echo 'This package targets x86_64 Linux.' >&2; exit 1; fi
+mkdir -p runtime/{secrets,live,results,demo,demo-qlib,backups}
+chmod 700 runtime runtime/secrets
+if [[ ! -f .env ]]; then
+  if sudo docker volume inspect agent2-ec2_pgdata >/dev/null 2>&1; then
+    echo 'The DB volume exists. Restore the original .env before deployment.' >&2; exit 1
+  fi
+  printf 'POSTGRES_PASSWORD=%s\nAPP_UID=%s\nAPP_GID=%s\n' "$(openssl rand -hex 32)" "$(id -u)" "$(id -g)" > .env
+fi
+chmod 600 .env
+dc(){ sudo docker compose -f compose.ec2.yaml --env-file .env "$@"; }
+dc --profile batch config --quiet
+case "${1:-help}" in
+  start)
+    dc build api backend
+    if [[ ! -s runtime/secrets/openai ]]; then
+      read -rs -p 'Paste a separate OpenAI key for this server (hidden): ' token
+      printf '\n'
+      [[ "$token" =~ ^sk-[a-zA-Z0-9_-]{32,}$ ]] || { echo 'Key format rejected.' >&2; exit 1; }
+      printf '%s\n' "$token" >runtime/secrets/openai
+      unset token
+    fi
+    chmod 600 runtime/secrets/openai
+    dc up -d --wait --wait-timeout 240 db backend
+    dc run --no-deps --rm api python -m scripts.index_db
+    dc run --no-deps --rm api python -m scripts.seed
+    dc up -d --wait --wait-timeout 240 api worker
+    curl -fsS http://127.0.0.1:8002/health; echo
+    curl -fsS http://127.0.0.1:8082/health; echo
+    dc ps
+    ;;
+  demo|demo-qlib|research|qlib)
+    svc=research
+    args=()
+    if [[ "$1" = "qlib" || "$1" = "demo-qlib" ]]; then svc=qlib; args+=(--qlib); fi
+    dc --profile batch build "$svc"
+    if [[ "$1" == demo* ]]; then
+      args+=(--input data/reopen_demo --out results/demo --as-of 2026-12-15T23:00:00Z)
+    else
+      test -s runtime/live/bars.csv || { echo 'Upload runtime/live/bars.csv first.' >&2; exit 1; }
+      args+=(--input data/live --out results/live)
+    fi
+    dc --profile batch run --no-deps --rm "$svc" "${args[@]}"
+    ;;
+  export|store|financials)
+    dc exec -T api python -m scripts.research_db "$1"
+    ;;
+  status) dc ps ;;
+  logs) dc logs --tail 60 api worker backend ;;
+  stop) dc stop ;;
+  backup)
+    dest="runtime/backups/agent2-$(date -u +%Y%m%dT%H%M%SZ).dump"
+    dc exec -T db pg_dump -U agent2 -d agent2 -Fc > "$dest.partial"
+    dc exec -T db pg_restore --list < "$dest.partial" >/dev/null
+    mv "$dest.partial" "$dest"
+    echo "$dest"
+    ;;
+  *) echo 'bash deploy.sh {demo|demo-qlib|start|status|logs|financials|export|research|qlib|store|backup|stop}' ;;
+esac

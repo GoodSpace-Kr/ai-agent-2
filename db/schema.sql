@@ -1,0 +1,73 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE SCHEMA IF NOT EXISTS agent2;
+
+-- 기업 자료는 수정할 때 새 profile_id와 당시 사용 가능했던 시각을 붙인다.
+CREATE TABLE IF NOT EXISTS agent2.company_profiles (
+    profile_id text PRIMARY KEY,
+    ticker text NOT NULL,
+    available_at timestamptz NOT NULL,
+    body jsonb NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent2.company_relationships (
+    relation_id text PRIMARY KEY,
+    customer text NOT NULL,
+    supplier text NOT NULL,
+    topic text NOT NULL,
+    available_at timestamptz NOT NULL,
+    body jsonb NOT NULL,
+    CHECK (customer <> supplier)
+);
+
+-- 기사 여러 건이 한 사건에 연결될 수 있다. body.source_ids에 출처 목록을 보관한다.
+CREATE TABLE IF NOT EXISTS agent2.events (
+    event_id text PRIMARY KEY,
+    event_type text NOT NULL,
+    available_at timestamptz NOT NULL,
+    body jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent2_events_time ON agent2.events (available_at);
+
+-- 문단의 원본은 기업 자료, 기업 관계, 사건 중 하나다.
+CREATE TABLE IF NOT EXISTS agent2.document_chunks (
+    doc_id text NOT NULL,
+    model text NOT NULL,
+    profile_id text REFERENCES agent2.company_profiles(profile_id),
+    relation_id text REFERENCES agent2.company_relationships(relation_id),
+    event_id text REFERENCES agent2.events(event_id),
+    content text NOT NULL,
+    embedding vector NOT NULL,
+    PRIMARY KEY (doc_id, model),
+    CHECK (num_nonnulls(profile_id, relation_id, event_id) = 1)
+);
+
+CREATE TABLE IF NOT EXISTS agent2.articles (
+    batch_id text PRIMARY KEY,
+    original jsonb NOT NULL,
+    result jsonb NOT NULL,
+    stored_at timestamptz NOT NULL DEFAULT now(),
+    delivered_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS pending_batches ON agent2.articles(stored_at) WHERE delivered_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS agent2.financials(
+ ticker text NOT NULL, available_at timestamptz NOT NULL, body jsonb NOT NULL,
+ PRIMARY KEY(ticker,available_at)
+);
+CREATE TABLE IF NOT EXISTS agent2.research_runs(
+ run_id text PRIMARY KEY, recorded_at timestamptz DEFAULT now(), summary jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent2.daily_factors(
+ run_id text REFERENCES agent2.research_runs, trade_date date NOT NULL, ticker text NOT NULL,
+ cutoff_at timestamptz NOT NULL, features jsonb NOT NULL, PRIMARY KEY(run_id,trade_date,ticker)
+);
+CREATE TABLE IF NOT EXISTS agent2.reopen_predictions(
+ run_id text REFERENCES agent2.research_runs, trade_date date NOT NULL, ticker text NOT NULL,
+ horizon_min integer CHECK(horizon_min BETWEEN 1 AND 15), expected_return double precision, actual_return double precision,
+ PRIMARY KEY(run_id,trade_date,ticker,horizon_min)
+);
+CREATE TABLE IF NOT EXISTS agent2.factor_weights(
+ run_id text REFERENCES agent2.research_runs, trade_date date NOT NULL, factor_id text NOT NULL,
+ model text NOT NULL, coefficient double precision NOT NULL, details jsonb NOT NULL,
+ PRIMARY KEY(run_id,trade_date,factor_id,model)
+);

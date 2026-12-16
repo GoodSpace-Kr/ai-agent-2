@@ -1,0 +1,78 @@
+{
+  "newsId": "demo-001",
+  "source": "synthetic",
+  "version": "extract-v1",
+  "batchId": "6a1a1ea7e4fef6e1d277715565e4ec782edfd7c7360510a2e82149e26573e4d3",
+  "extractorModel": "qwen3-8b",
+  "mapperModel": null,
+  "mode": "rules",
+  "synthetic": true,
+  "availableAt": "2026-12-15T07:10:20.311536+00:00",
+  "timeBasis": "received",
+  "persisted": false,
+  "events": [
+    {
+      "index": 0,
+      "eventId": "news:6a1a1ea7e4fef6e1d277715565e4ec782edfd7c7360510a2e82149e26573e4d3:6c4f04dd54dc0955fd3e5219cd9ea3fcba8d565aaa54c7a5bd5149a634aa6f2d",
+      "kind": "CAPEX_CHANGE",
+      "subject": "Meta",
+      "ticker": "META",
+      "topic": "ai_infrastructure",
+      "status": "MAPPED",
+      "eventStatus": "PLANNED",
+      "direction": "UP",
+      "evidence": "Meta raised its 2026 AI infrastructure spending plan from $60 billion to $80 billion.",
+      "metric": {
+        "period": "2026",
+        "unit": "USD",
+        "previous": 60000000000.0,
+        "current": 80000000000.0
+      },
+      "documents": [],
+      "proposedCount": null,
+      "mappings": [
+        {
+          "ticker": "NVDA",
+          "factor_id": "F80",
+          "evidence_ids": [
+            "news:6a1a1ea7e4fef6e1d277715565e4ec782edfd7c7360510a2e82149e26573e4d3",
+            "nvda-meta-infrastructure"
+          ],
+          "reason": "META의 2026 ai_infrastructure 투자 전망 수정률",
+          "value": 0.3333333333333333,
+          "unit": "ratio",
+          "status": "CALCULATED"
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "eventId": "news:6a1a1ea7e4fef6e1d277715565e4ec782edfd7c7360510a2e82149e26573e4d3:3fc6870d6c210689ede87ddc2822a96cc36a5fed43190eb733b8ad8669d6daaa",
+      "kind": "PURCHASE_CHANGE",
+      "subject": "Meta",
+      "ticker": "META",
+      "topic": "gpu",
+      "status": "MAPPED",
+      "eventStatus": "PLANNED",
+      "direction": "UP",
+      "evidence": "Meta plans to buy more NVIDIA GPUs.",
+      "metric": null,
+      "documents": [],
+      "proposedCount": null,
+      "mappings": [
+        {
+          "ticker": "NVDA",
+          "factor_id": "F76",
+          "evidence_ids": [
+            "news:6a1a1ea7e4fef6e1d277715565e4ec782edfd7c7360510a2e82149e26573e4d3",
+            "meta-nvda-gpu-20260217"
+          ],
+          "reason": "META 고객사의 GPUs 구매 관련 사건 (PLANNED, UP). 규모와 점수는 미확정.",
+          "value": null,
+          "unit": null,
+          "status": "REVIEW"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "event_id": "demo-002",
+  "published_at": "2026-12-15T11:00:00Z",
+  "available_at": "2026-12-15T11:03:00Z",
+  "as_of": "2026-12-15T14:00:00Z",
+  "event_type": "capex_guidance_revision",
+  "companies": [
+    "META"
+  ],
+  "topic": "ai_infrastructure",
+  "summary": "가상 예시. 메타가 같은 회계연도 AI 인프라 투자 전망을 100억 달러에서 120억 달러로 수정했다.",
+  "source_ids": [
+    "sample-doc-002"
+  ],
+  "metric": {
+    "period": "FY2026",
+    "unit": "USD_billion",
+    "previous": 10,
+    "current": 12
+  }
+}

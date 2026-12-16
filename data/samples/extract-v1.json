@@ -1,0 +1,32 @@
+{
+  "newsId": "demo-001",
+  "source": "synthetic",
+  "version": "extract-v1",
+  "model": "qwen3-8b",
+  "events": [
+    {
+      "kind": "CAPEX_CHANGE",
+      "subject": "Meta",
+      "related": [],
+      "status": "PLANNED",
+      "direction": "UP",
+      "topic": "AI infrastructure",
+      "previousText": "$60 billion",
+      "newText": "$80 billion",
+      "periodText": "2026",
+      "evidence": "Meta raised its 2026 AI infrastructure spending plan from $60 billion to $80 billion."
+    },
+    {
+      "kind": "PURCHASE_CHANGE",
+      "subject": "Meta",
+      "related": ["NVIDIA"],
+      "status": "PLANNED",
+      "direction": "UP",
+      "topic": "GPUs",
+      "previousText": null,
+      "newText": null,
+      "periodText": null,
+      "evidence": "Meta plans to buy more NVIDIA GPUs."
+    }
+  ]
+}

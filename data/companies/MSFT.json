@@ -1,0 +1,18 @@
+{
+  "symbol": "MSFT",
+  "name": "Microsoft",
+  "documents": [
+    {
+      "doc_id": "profile-MSFT",
+      "available_at": "2026-12-14T00:00:00Z",
+      "text": "Azure 클라우드, Microsoft 365, AI 인프라",
+      "source_url": "https://www.microsoft.com/investor/reports/ar26/"
+    },
+    {
+      "doc_id": "context-azure-h100",
+      "available_at": "2023-03-22T12:00:00Z",
+      "source_url": "https://nvidianews.nvidia.com/news/nvidia-hopper-gpus-expand-reach-as-demand-for-ai-grows",
+      "text": "MSFT · Microsoft Azure가 NVIDIA H100을 활용하는 ND H100 v5 가상 머신을 비공개 미리보기로 소개했다."
+    }
+  ]
+}

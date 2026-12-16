@@ -1,0 +1,47 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>첫 15분 · 야간 거래 재개 연구</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f5;color:#132738;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}main{max-width:1030px;padding:24px 16px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}h1{letter-spacing:-1.5px;font-size:clamp(25px,4vw,36px);margin:8px 0}small{font-weight:700;color:#047269;letter-spacing:1.5px}p{color:#516778;margin:6px 0 14px}section{background:white;border:1px solid #dae3e4;border-radius:18px;margin:15px 0;padding:clamp(14px,3vw,26px)}select{font:inherit;padding:7px;border-radius:8px;border:1px solid #bed1d5;color:inherit;background:#fff}#demo{background:#ffefd6;color:#864512;border-radius:8px;font-weight:600;padding:6px 12px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}.metrics div{border-left:3px solid #d8e5eb;padding-left:13px;font-size:13px;color:#506672}.metrics b{display:block;font-size:23px;color:#142d42;font-variant-numeric:tabular-nums}.chart{overflow-x:auto}svg{width:100%;display:block;min-width:530px;font:13px system-ui}table{border-collapse:collapse;text-align:right;min-width:560px;width:100%;font-variant-numeric:tabular-nums}td,th{padding:9px 10px;border-bottom:1px solid #edf2f3}td:first-child,th:first-child{text-align:left}th{background:#f4f8f8;font-size:13px;color:#516778}h2{margin:0;font-size:20px}input{accent-color:#067667;width:100%}#cursor{font-variant-numeric:tabular-nums;color:#274964;font-weight:600}label{display:inline-block;margin:3px 8px 3px 0;font-size:14px}strong{color:#047269}#summary{margin:14px 0 0}footer{color:#546a78;font-size:13px} @media(max-width:620px){.metrics{grid-template-columns:1fr 1fr}.metrics b{font-size:19px}}
+</style><main>
+<header><small>BLUE OCEAN ATS　 /　15 MIN</small><span id="demo"></span></header>
+<h1>야간 거래 재개 후 첫 15분</h1><p>주말·휴일 직후의 첫 1분봉 시가를 기준으로 누적 수익률을 비교해요. 예측 정보는 거래 재개 5분 전에 마감해요.</p>
+<section><header><div><label>거래일 <select id="date"></select></label><label>종목 <select id="ticker"></select></label></div><span id="at"></span></header>
+<div class="metrics" id="stats"></div>
+<header><span><strong>━ 실제 경로</strong>　<span style="color:#7451b7">┅ 예상 경로</span></span><span id="state"></span></header>
+<div class="chart"><svg id="plot" viewBox="0 0 870 285" aria-label="분별 예상 및 실제 수익률 비교"></svg></div>
+<input type="range" id="minute" min="1" max="15" value="15" aria-label="조회할 분"><div id="cursor"></div><p id="summary"></p></section>
+<section><h2>팩터별 검증 결과</h2><p>반감기는 시간 단위예요. 제거 시 오차가 양수이면 해당 팩터를 뺀 모델의 오차가 더 컸어요. 단위는 %p예요.</p>
+<div class="chart"><table><thead><tr><th>팩터</th><th>반감기</th><th>평가일</th><th>평균 IC</th><th>평균 순위 IC</th><th>제거 시 오차 변화</th></tr></thead><tbody id="tests"></tbody></table></div></section>
+<footer>60거래일 이동 창 · 완성된 15개 분봉만 학습 · 개별 종목의 결과를 모아 같은 날짜 단위로 검증합니다. 희소한 표본의 값은 불안정할 수 있어요. 빈 칸은 산출할 수 없는 값이에요.</footer></main>
+<script>
+const data=__INPUT__, $=id=>document.getElementById(id), meta=data.meta;
+const pct=x=>x==null?'—':(100*x).toFixed(3)+'%', num=x=>x==null?'—':x.toFixed(3);
+$('demo').textContent=meta.synthetic?'합성 데이터 · 기능 검증용':'입력 CSV 기준';
+for(const [k,field] of [['date','trade_date'],['ticker','ticker']]){
+ for(const s of new Set(data.rows.map(r=>r[field]))) $(k).add(new Option(s,s));
+ $(k).onchange=draw;
+}
+$('minute').oninput=draw;
+function draw(){
+const r=data.rows.find(o=>o.trade_date===$('date').value&&o.ticker===$('ticker').value);
+const m=+$('minute').value;
+const a=[r.first_open?0:null],b=[r.e1==null?null:0];
+for(let i=1;i<=15;i++){a.push(r['r'+String(i).padStart(2,'0')]); b.push(r['e'+i])}
+$('at').textContent='한국 시간 '+r.open_at+' 시작';
+$('stats').innerHTML=[['실제 15분',r.status=='COMPLETE'?pct(a[15]):'—'],['예상 15분',pct(b[15])],['학습 재개일',r.training_dates+'일'],['완료한 분봉',r.bars_seen+' / 15']].map(([t,n])=>'<div>'+t+'<b>'+n+'</b></div>').join('');
+$('state').textContent=({COMPLETE:'완료',AWAITING:'개장 전',TRACKING:'집계 중',INCOMPLETE:'누락 · 학습 제외'})[r.status]+' · '+({ridge:'Ridge',insufficient:'학습 이력 부족',history_mean:'과거 평균'})[r.model];
+const lim=Math.max(.001,...a.concat(b).map(x=>Math.abs(x||0)))*1.12,X=i=>80+i*51,Y=x=>130-x*111/lim;
+let s='';
+for(let j=-2;j<=2;j++){const t=lim*j/2,y=Y(t);s+='<path d="M80 '+y+'H845" stroke="'+(j?'#e6ecee':'#a8b9c7')+'"/><text x="70" y="'+(y+5)+'" fill="#587184" text-anchor="end">'+(100*t).toFixed(2)+'%</text>';}
+for(let i=0;i<=15;i++)s+='<text x="'+X(i)+'" y="270" text-anchor="middle" fill="#587184">'+i+'분</text>';
+s+='<path d="M'+X(m)+' 13V247" stroke="#9baeba" stroke-dasharray="3 3"/>';
+for(const [vals,color,dash] of [[a,'#047269','0'],[b,'#7451b7','7 5']]){
+ let d='';vals.forEach((v,i)=>{if(v!=null)d+=(i&&vals[i-1]!=null?'L':'M')+X(i)+' '+Y(v)+' '});
+ s+='<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="3" stroke-dasharray="'+dash+'"/>';
+ if(vals[m]!=null)s+='<circle cx="'+X(m)+'" cy="'+Y(vals[m])+'" r="5" fill="'+color+'"/>';
+}
+$('plot').innerHTML=s;
+$('cursor').textContent=m+'분 경과　 실제 '+pct(a[m])+'　 예상 '+pct(b[m])+'　 종가 '+(a[m]==null?'—':'$'+(r.first_open*(1+a[m])).toFixed(3));
+}
+$('summary').textContent='전체 평가 '+meta.test_dates+'일 · '+meta.test_rows+'건　평균 절대오차 '+(meta.abs_error==null?'—':(meta.abs_error*100).toFixed(3)+'%p')+'　0% 예측 기준 '+(meta.zero_abs_error==null?'—':(meta.zero_abs_error*100).toFixed(3)+'%p');
+$('tests').innerHTML=data.tests.map(t=>'<tr>'+[t.factor_id,t.half_life_hours||'—',t.dates,num(t.mean_ic),num(t.mean_rank_ic),num(t.removal_delta*100)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="6">평가할 데이터가 부족합니다.</td></tr>';draw();
+</script></html>

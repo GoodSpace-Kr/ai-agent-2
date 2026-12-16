@@ -1,0 +1,18 @@
+{
+  "symbol": "META",
+  "name": "Meta Platforms",
+  "documents": [
+    {
+      "doc_id": "profile-META",
+      "available_at": "2026-12-14T00:00:00Z",
+      "text": "디지털 광고, 광고 노출과 단가, AI 인프라 투자",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1326801/000162828026003942/meta-20251231.htm"
+    },
+    {
+      "doc_id": "context-meta-capex-2025",
+      "available_at": "2025-01-30T12:00:00Z",
+      "source_url": "https://investor.atmeta.com/investor-news/press-release-details/2025/Meta-Reports-Fourth-Quarter-and-Full-Year-2024-Results/",
+      "text": "META · Meta는 2025년 전체 자본지출 전망을 600억~650억 달러 범위로 제시했다. AI 전용 예산은 아니다."
+    }
+  ]
+}

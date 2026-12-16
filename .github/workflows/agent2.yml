@@ -1,0 +1,66 @@
+name: Agent 2
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check tracked files and generate release
+        run: bash ops/package.sh "$RUNNER_TEMP/agent2.tar.gz"
+      - name: Build and test the release with synthetic data
+        run: |
+          mkdir "$RUNNER_TEMP/verify"
+          tar xzf "$RUNNER_TEMP/agent2.tar.gz" -C "$RUNNER_TEMP/verify"
+          cd "$RUNNER_TEMP/verify/agent2-ec2"
+          bash ops/check.sh
+
+  deploy:
+    needs: verify
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && vars.AUTO_DEPLOY == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: agent2-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+      BUCKET: ${{ vars.RELEASE_BUCKET }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check setup and current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROLE: ${{ vars.AWS_ROLE_ARN }}
+        run: |
+          test -n "$ROLE" && test -n "$AWS_REGION" || { echo 'Set AWS_ROLE_ARN and AWS_REGION'; exit 1; }
+          [[ "$INSTANCE" =~ ^i-[0-9a-f]{17}$ && "$BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || exit 2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          bash ops/package.sh "$RUNNER_TEMP/agent2.tar.gz"
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: agent2-${{ github.run_id }}
+      - name: Deploy the verified revision and check EC2
+        run: bash ops/send.sh "$RUNNER_TEMP/agent2.tar.gz"

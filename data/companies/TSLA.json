@@ -1,0 +1,18 @@
+{
+  "symbol": "TSLA",
+  "name": "Tesla",
+  "documents": [
+    {
+      "doc_id": "profile-TSLA",
+      "available_at": "2026-12-14T00:00:00Z",
+      "text": "자동차 생산·인도, 전기차, 에너지 저장 시스템",
+      "source_url": "https://ir.tesla.com/press-release/tesla-fourth-quarter-2025-production-deliveries-deployments"
+    },
+    {
+      "doc_id": "context-tesla-2025-q4",
+      "available_at": "2026-01-03T12:00:00Z",
+      "source_url": "https://ir.tesla.com/press-release/tesla-fourth-quarter-2025-production-deliveries-deployments",
+      "text": "TSLA · Tesla의 2025년 4분기 차량 인도량은 418,227대, 에너지 저장 제품 배치량은 14.2GWh였다."
+    }
+  ]
+}
