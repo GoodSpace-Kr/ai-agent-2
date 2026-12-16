@@ -28,15 +28,30 @@ cd agent2-ec2
 ln -s "$base/.env" .env
 ln -s "$base/runtime" runtime
 bash deploy.sh backup
-bash deploy.sh start
+# Keep build output on EC2. SSM truncates stdout and we need the final receipt.
+if ! bash deploy.sh start > "$dest/start.log" 2>&1; then
+  echo "Startup failed. Inspect $dest/start.log on EC2." >&2
+  exit 1
+fi
+# The previous API can still be healthy if the new one was never started.
+active=$(sudo docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' agent2-ec2-api-1)
+test "$active" = "$PWD"
+if [[ -f runtime/api-private-ip ]]; then
+  curl -fsS --max-time 10 --noproxy '*' "http://$(<runtime/api-private-ip):8002/health" -o /dev/null
+fi
 ln -s "$PWD" "$dest/next"
 mv -Tf "$dest/next" /home/ubuntu/agent2-current
+test /home/ubuntu/agent2-current -ef "$PWD"
+echo "AGENT2_ACTIVE=$RELEASE_ID"
 REMOTE
 )
-# Run as the same Ubuntu user that bootstrapped the DB.
+# Parse the entire block before executing it. Compose exec -T can otherwise
+# consume the rest of the shell script from stdin during the database backup.
 command="set -e
 sudo -H -u ubuntu env RELEASE_ID=$id URI=$uri REGION=$AWS_REGION DIGEST=$digest /bin/bash <<'AGENT2END'
+{
 $script
+} </dev/null
 AGENT2END"
 params=$(jq -cn --arg c "$command" '{commands:[$c],executionTimeout:["2100"]}')
 cid=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
@@ -50,7 +65,16 @@ for i in $(seq 1 230); do
     exit 1
   fi
   case "$state" in
-    Success) echo "Deployed $id"; exit 0 ;;
+    Success)
+      receipt=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE" \
+        --query StandardOutputContent --output text)
+      if ! grep -Fxq "AGENT2_ACTIVE=$id" <<< "$receipt"; then
+        echo "Missing active release confirmation for $id. Inspect $cid in AWS." >&2
+        exit 1
+      fi
+      echo "Deployed $id"
+      exit 0
+      ;;
     Pending|Delayed|InProgress) continue ;;
     *) echo "SSM returned $state. Inspect $cid in AWS."; exit 1 ;;
   esac
