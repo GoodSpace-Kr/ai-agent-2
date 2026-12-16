@@ -20,24 +20,8 @@ from research.study import evaluate, DEFAULT
 from research.report import render
 
 
-def study(
-    input_dir,
-    out,
-    asof,
-    features=DEFAULT,
-    use_qlib=False,
-    *,
-    mode="live",
-    delay_minutes=3,
-    market_db=False,
-):
-    src = Path(input_dir)
-    out = Path(out)
-    if src.resolve() == out.resolve():
-        raise ValueError("Keep input and output separate")
-    if mode == "backfill" and out.resolve().name == "live":
-        raise ValueError("Use a separate backfill output directory")
-    ev = score_history(frame(src, "events"), mode, delay_minutes)
+def prepare_panel(src, asof, ev, mode, delay_minutes, market_db):
+    """Shared point-in-time market inputs and calendar for overnight studies."""
     market = src / "market" if market_db else src
 
     def market_frame(name):
@@ -112,18 +96,10 @@ def study(
             if p.exists()
         },
     )
-    out.mkdir(exist_ok=True, parents=True)
-    if bars is None:
-        panel.to_csv(out / "daily_factors.csv", index=False)
-        ev.to_csv(out / "event_timing.csv", index=False)
-        summary.update(test_rows=0, test_dates=0)
-        (out / "summary.json").write_text(json.dumps(summary, indent=2))
-        (out / "latest.json").write_text(json.dumps(dict(summary, predictions=[])))
-        (out / "report.html").write_text(
-            '<meta charset="utf-8"><h1>Backfill · 일별 팩터 저장 완료</h1>'
-            "<p>백테스트를 실행하려면 bars.csv를 추가하고 다시 실행하세요.</p>"
-        )
-        return summary
+    return cal, panel, bars, summary
+
+
+def training_samples(cal, panel, bars, asof):
     versions = {}
     target = paths(cal, bars, sorted(bars.ticker.unique()), asof, versions)
     if not len(target):
@@ -146,6 +122,44 @@ def study(
         samples[f"prev_{minutes}m"] = (
             prev[f"r{minutes:02d}"].shift().where(prev["status"].shift() == "COMPLETE")
         )
+    return samples, versions
+
+
+def study(
+    input_dir,
+    out,
+    asof,
+    features=DEFAULT,
+    use_qlib=False,
+    *,
+    mode="live",
+    delay_minutes=3,
+    market_db=False,
+):
+    src = Path(input_dir)
+    out = Path(out)
+    if src.resolve() == out.resolve():
+        raise ValueError("Keep input and output separate")
+    if mode == "backfill" and out.resolve().name == "live":
+        raise ValueError("Use a separate backfill output directory")
+    ev = score_history(frame(src, "events"), mode, delay_minutes)
+    cal, panel, bars, summary = prepare_panel(
+        src, asof, ev, mode, delay_minutes, market_db
+    )
+    demo = summary["synthetic"]
+    out.mkdir(exist_ok=True, parents=True)
+    if bars is None:
+        panel.to_csv(out / "daily_factors.csv", index=False)
+        ev.to_csv(out / "event_timing.csv", index=False)
+        summary.update(test_rows=0, test_dates=0)
+        (out / "summary.json").write_text(json.dumps(summary, indent=2))
+        (out / "latest.json").write_text(json.dumps(dict(summary, predictions=[])))
+        (out / "report.html").write_text(
+            '<meta charset="utf-8"><h1>Backfill · 일별 팩터 저장 완료</h1>'
+            "<p>백테스트를 실행하려면 bars.csv를 추가하고 다시 실행하세요.</p>"
+        )
+        return summary
+    samples, versions = training_samples(cal, panel, bars, asof)
     features = list(features) + ["prev_5m", "prev_10m", "prev_15m"]
     if use_qlib:
         from research.qlib_run import use_handler

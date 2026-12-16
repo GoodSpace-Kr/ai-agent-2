@@ -111,6 +111,8 @@ def export_market(conn, src):
 
 def store(conn, src, mode="live"):
     summary = json.loads((src / "summary.json").read_text())
+    if "novelty_variant" in summary:
+        raise ValueError("Experimental novelty weights cannot be published")
     if summary.get("synthetic") is not False:
         raise ValueError("Synthetic study cannot be stored")
     if summary.get("mode", "live") != mode:

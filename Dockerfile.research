@@ -6,7 +6,7 @@ COPY research/requirements.txt /tmp/research.txt
 RUN python -m pip install --no-cache-dir -r /tmp/research.txt 'numpy>=1.26,<2'
 COPY research/ research/
 COPY data/ data/
-RUN python -m unittest research.checks research.overnight_checks -q
+RUN python -m unittest research.checks research.overnight_checks research.novelty_checks -q
 USER 1000:1000
 
 FROM ml AS qlib

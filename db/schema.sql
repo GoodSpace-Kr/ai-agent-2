@@ -99,3 +99,61 @@ CREATE TABLE IF NOT EXISTS agent2.factor_weights(
  model text NOT NULL, coefficient double precision NOT NULL, details jsonb NOT NULL,
  PRIMARY KEY(run_id,trade_date,factor_id,model)
 );
+
+-- Isolated replay ledger. No changes to articles, Spring observations or production weights.
+CREATE TABLE IF NOT EXISTS agent2.novelty_runs (
+    run_id text PRIMARY KEY,
+    timeline text NOT NULL CHECK (timeline IN ('live','backfill')),
+    config jsonb NOT NULL,
+    started_at timestamptz NOT NULL DEFAULT now(),
+    completed_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS agent2.event_groups (
+    run_id text REFERENCES agent2.novelty_runs,
+    group_id text NOT NULL,
+    first_event_id text NOT NULL REFERENCES agent2.events,
+    PRIMARY KEY (run_id, group_id)
+);
+-- A single article can revise one ticker/factor while repeating another.
+CREATE TABLE IF NOT EXISTS agent2.novelty_decisions (
+    run_id text NOT NULL REFERENCES agent2.novelty_runs,
+    event_id text NOT NULL REFERENCES agent2.events,
+    ticker text NOT NULL,
+    factor_id text NOT NULL,
+    group_id text,
+    batch_id text NOT NULL REFERENCES agent2.articles,
+    base_at timestamptz NOT NULL,
+    ready_at timestamptz NOT NULL,
+    decided_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    facts_hash text NOT NULL,
+    contract_ids text[] NOT NULL,
+    subject text NOT NULL,
+    related text[] NOT NULL,
+    classification text NOT NULL CHECK (classification IN
+        ('NEW','UPDATE','REVERSAL','REPEAT','STALE','UNRESOLVED')),
+    decision jsonb NOT NULL,
+    PRIMARY KEY (run_id,event_id,ticker,factor_id),
+    FOREIGN KEY (run_id, group_id) REFERENCES agent2.event_groups,
+    CHECK ((group_id IS NULL) = (classification='UNRESOLVED'))
+);
+CREATE INDEX IF NOT EXISTS novelty_candidates
+ ON agent2.novelty_decisions(run_id,ticker,factor_id,ready_at DESC)
+ WHERE classification IN ('NEW','UPDATE','REVERSAL');
+CREATE INDEX IF NOT EXISTS novelty_group_history
+ ON agent2.novelty_decisions(run_id,group_id,ticker,factor_id,ready_at DESC);
+CREATE TABLE IF NOT EXISTS agent2.factor_deltas (
+    run_id text NOT NULL,
+    event_id text NOT NULL,
+    ticker text NOT NULL,
+    factor_id text NOT NULL,
+    previous_event_id text,
+    raw_score double precision NOT NULL CHECK(raw_score BETWEEN -1 AND 1),
+    previous_state double precision CHECK(previous_state BETWEEN -1 AND 1),
+    state_score double precision CHECK(state_score BETWEEN -1 AND 1),
+    delta_score double precision CHECK(delta_score BETWEEN -2 AND 2),
+    PRIMARY KEY (run_id,event_id,ticker,factor_id),
+    FOREIGN KEY (run_id,event_id,ticker,factor_id) REFERENCES agent2.novelty_decisions,
+    FOREIGN KEY (run_id,previous_event_id,ticker,factor_id)
+        REFERENCES agent2.novelty_decisions(run_id,event_id,ticker,factor_id),
+    CHECK ((state_score IS NULL) = (delta_score IS NULL))
+);

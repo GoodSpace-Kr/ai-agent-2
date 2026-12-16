@@ -52,6 +52,27 @@ case "${1:-help}" in
     fi
     dc --profile batch run --no-deps --rm "$svc" "${args[@]}"
     ;;
+  novelty)
+    mode="${2:-backfill}"
+    [[ "$mode" == live || "$mode" == backfill ]] && [[ $# -le 3 ]] &&
+      [[ -z "${3:-}" || "$3" == --llm ]] || {
+        echo 'Usage: bash deploy.sh novelty [backfill|live] [--llm]' >&2
+        exit 2
+      }
+    args=()
+    if [[ "${3:-}" == --llm ]]; then args+=(--llm); fi
+    stamp="novelty-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    src="data/$mode/$stamp"
+    out="results/$mode/$stamp"
+    dc --profile batch build research
+    dc exec -T api python -m scripts.novelty --mode "$mode" --market-db --out "$src" "${args[@]}"
+    dc --profile batch run --no-deps --rm --entrypoint python research \
+      -m research.novelty --input "$src" --out "$out" --mode "$mode" --market-db \
+      --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    result_dir=results
+    if [[ "$mode" == backfill ]]; then result_dir=backfill-results; fi
+    echo "runtime/$result_dir/$stamp/comparison.json"
+    ;;
   backfill)
     shift
     dc --profile batch build research
@@ -81,5 +102,5 @@ case "${1:-help}" in
     mv "$dest.partial" "$dest"
     echo "$dest"
     ;;
-  *) echo 'bash deploy.sh {demo|demo-qlib|start|status|logs|financials|export|research|backfill|qlib|store|backup|stop}' ;;
+  *) echo 'bash deploy.sh {demo|demo-qlib|start|status|logs|financials|export|research|backfill|novelty|qlib|store|backup|stop}' ;;
 esac

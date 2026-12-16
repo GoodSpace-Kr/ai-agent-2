@@ -93,3 +93,31 @@ OpenAI는 사건별로 한 번의 호출에서 관련 종목과 정성 팩터를
 ## 4. 연구와 백테스트
 
 [야간 거래 재개 연구 안내](OVERNIGHT.md)를 참고한다.
+
+## 뉴스 신규성과 변경분 실험
+
+EC2에서 배포가 끝난 뒤 저장된 기사와 DB 분봉으로 실행한다. 자동 배포는 실험을 시작하지 않는다. API 응답의 `mappings[].value`, Spring 관측값, 운영 예측은 그대로 유지한다.
+
+```bash
+bash deploy.sh novelty backfill
+bash deploy.sh novelty live
+```
+
+기본 명령은 저장된 근거와 임베딩으로 비교한다. 수량 표기를 정규화한 뒤 추출 내용과 근거가 일치하면 추가 점수를 0으로 둔다. 표현이 다른 기사나 정정·취소처럼 추가 판단이 필요한 건은 보류한다. **`bash deploy.sh novelty backfill --llm`** 을 실행하면 이런 건의 근거를 OpenAI에 보내므로 비용이 발생할 수 있다. 서버는 후보 ID, 근거 인용, 단위와 변경 순서를 재검증한다. 유사도는 후보 검색에만 사용한다. 기본 검색 범위는 최근 30일의 후보 8건이며, 같은 계약 번호와 원문 일치는 더 오래된 사건도 검색한다.
+
+| 같은 NVDA F76 계약의 보도 예시 | 판정 | 최신 상태 | 이번 변경분 |
+|---|---|---:|---:|
+| 10만 개 발주 | NEW | +0.60 | +0.60 |
+| 다른 매체의 동일 보도 | REPEAT | +0.60 | 0 |
+| 총 30만 개로 정정 | UPDATE | +0.80 | +0.20 |
+| 기존 10만 개 보도 재인용 | STALE | +0.80 | 0 |
+| 전량 취소 | REVERSAL | 0 | −0.80 |
+| 동시 상충 보도 또는 근거 부족 | UNRESOLVED | 직전 상태 유지 | 결측 |
+
+수량과 점수 사이에 고정 환산 비율은 없다. 종목별 정성 팩터 19개의 SCORED 매핑에만 적용한다. 상태는 −1~1, 변경분은 −2~2 범위다. 직전 상태와 새 상태의 차이를 구한 뒤 각 변경분에 반감기 72시간을 한 번 적용한다. F62·F63·F80은 기존 방식으로 계산한다. 같은 요청을 재전송하면 캐시를 사용하며 다른 매체의 별도 기사는 F63 기사량 집계 대상에 남는다.
+
+- Backfill은 발행 시각에 기본 3분을 더한다. Live 연구는 수신·채점·판정 완료 중 가장 늦은 시각부터 사용하므로 오늘 처음 판정한 기사는 어제의 Live 예측에 들어가지 않는다.
+- 판정은 PostgreSQL의 `agent2.novelty_runs`, `event_groups`, `novelty_decisions`, `factor_deltas`에 분리한다. 입력과 설정이 같으면 재사용한다. 시간순으로만 추가되면 완료된 이전 실행의 동일 구간을 복사한다. 과거 보충·동시각 변경 시 이전 결과는 보존한다. 재판정이 필요하면 `python -m scripts.novelty`에서 새 `--revision`과 빈 출력 경로를 지정한다.
+- 입력은 `runtime/backfill/novelty-*/` 또는 `runtime/live/novelty-*/`에 저장한다. `events.csv`에 원점수와 변경분이 함께 남고 `novelty.json`은 판정별 건수와 이번 실행의 모델 시도 횟수, 보고된 토큰 수, 소요 시간을 담는다.
+- 결과는 `runtime/backfill-results/novelty-*/` 또는 `runtime/results/novelty-*/`에서 확인한다. `comparison.json`은 A 원점수, B 변경분, C 두 입력의 공통 재개일·종목에서 15분 수익률 MAE와 방향 적중률을 비교한다. `by_date.csv`와 `daily_factors.csv`에서 날짜별 오차와 입력을 확인한다. 실험 가중치는 운영 DB로 내보내지 않는다.
+- 최종 평가 시작일은 연구 컨테이너의 `python -m research.novelty`에 `--evaluation-start YYYY-MM-DD`로 지정한다. 이전 구간에서 규칙을 확정한 후 `holdout` 지표를 확인한다. 입력 폴더에 사람이 검수한 `review.csv`를 추가하면 반복으로 오판한 건수와 놓친 건수도 집계한다. 열은 `event_id,ticker,factor_id,expected`이고 expected에는 보류를 제외한 판정명을 적는다.

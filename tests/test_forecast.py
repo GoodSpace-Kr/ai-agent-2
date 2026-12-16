@@ -150,6 +150,7 @@ class ForecastDatabaseTests(TestCase):
         with psycopg.connect(os.environ["TEST_MARKET_DATABASE_URL"]) as conn:
             for run, mode, synthetic, age in [
                 ("valid", "backfill", False, 4),
+                ("experimental", "backfill", False, 1),
                 ("wrong", "live", False, 3),
                 ("demo", "backfill", True, 2),
                 ("future", "backfill", False, -1),
@@ -158,6 +159,8 @@ class ForecastDatabaseTests(TestCase):
                 summary = dict(
                     mode=mode, synthetic=synthetic, asof=date.isoformat(), test_rows=1
                 )
+                if run == "experimental":
+                    summary["novelty_variant"] = "B"
                 conn.execute(
                     "INSERT INTO agent2.research_runs VALUES (%s,%s,%s)",
                     (run, date, Jsonb(summary)),

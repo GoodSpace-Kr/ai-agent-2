@@ -114,6 +114,10 @@ def propose(event, docs, facts=None):
             }
         },
     )
+    return structured_response(body, Proposals)
+
+
+def structured_response(body, response_type, *, usage=None):
     try:
         response = httpx.post(
             URL,
@@ -133,6 +137,11 @@ def propose(event, docs, facts=None):
         )
     try:
         result = response.json()
+        if usage is not None and isinstance(result.get("usage"), dict):
+            for key in ("input_tokens", "output_tokens"):
+                value = result["usage"].get(key)
+                if isinstance(value, int):
+                    usage[key] = value
         if result["status"] != "completed":
             raise ValueError()
         text = next(
@@ -142,7 +151,7 @@ def propose(event, docs, facts=None):
             for c in item["content"]
             if c["type"] == "output_text"
         )
-        return Proposals.model_validate_json(text)
+        return response_type.model_validate_json(text)
     except (StopIteration, KeyError, ValueError, TypeError, ValidationError):
         raise RuntimeError(
             "OpenAI 응답이 거부되었거나 구조 검증에 실패했습니다."

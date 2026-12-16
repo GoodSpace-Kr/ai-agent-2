@@ -12,7 +12,7 @@ dc build api backend research qlib
 dc up -d --wait --wait-timeout 200 db
 dc exec -T db psql -X -v ON_ERROR_STOP=1 -U agent2 -d agent2 < db/schema.sql
 dc up -d --no-build --wait --wait-timeout 240 backend api worker
-dc exec -T api sh -c 'TEST_MARKET_DATABASE_URL="$DATABASE_URL" python -m unittest tests.test_market.MarketDatabaseTests tests.test_forecast.ForecastDatabaseTests -q'
+dc exec -T api sh -c 'TEST_MARKET_DATABASE_URL="$DATABASE_URL" python -m unittest tests.test_market.MarketDatabaseTests tests.test_forecast.ForecastDatabaseTests tests.test_novelty_store.ReplayDatabaseTests -q'
 curl -fsS http://127.0.0.1:8002/health
 curl -fsS http://127.0.0.1:8082/health
 docker run --rm --network none agent2-qlib:ec2 python -m research.run \

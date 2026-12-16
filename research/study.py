@@ -29,7 +29,7 @@ def corr(x, y, rank=False):
     return np.corrcoef(x, y)[0, 1]
 
 
-def evaluate(data, features=DEFAULT, versions=None):
+def evaluate(data, features=DEFAULT, versions=None, *, diagnostics=True):
     samples = data.sort_values(KEY).reset_index(drop=True)
     weights = []
     observations = []
@@ -127,7 +127,7 @@ def evaluate(data, features=DEFAULT, versions=None):
                         actual_return=getattr(row, TARGET[m]),
                     )
                 )
-        if not cols:
+        if not diagnostics or not cols:
             continue
         for j, f in enumerate(cols):
             reduced, _, _ = fit_predict(

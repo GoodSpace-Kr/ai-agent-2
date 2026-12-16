@@ -28,6 +28,7 @@ WITH chosen AS (
     FROM agent2.factor_weights w JOIN agent2.research_runs r USING (run_id)
     WHERE w.model='ridge' AND w.trade_date <= %s
       AND r.summary->>'mode'='backfill' AND r.summary->>'synthetic'='false'
+      AND NOT (r.summary ? 'novelty_variant')
       AND (r.summary->>'test_rows')::int > 0
       AND (r.summary->>'asof')::timestamptz <= %s AND r.recorded_at <= %s
     ORDER BY w.trade_date DESC, r.recorded_at DESC, w.run_id DESC LIMIT 1
