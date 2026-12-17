@@ -38,7 +38,7 @@ FROM chosen JOIN agent2.factor_weights w USING (run_id, trade_date)
 WHERE w.model='ridge' ORDER BY w.factor_id
 """
 
-# Read committed scores directly, including batches still awaiting Spring delivery.
+# Read committed scores directly from the original Live results.
 HISTORY = """
 SELECT m->>'ticker', e->>'eventId', a.result->>'availableAt',
        coalesce(a.result->>'scoredAt', to_jsonb(a.stored_at) #>> '{}'),

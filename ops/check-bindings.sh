@@ -18,7 +18,7 @@ expected = ["127.0.0.1"]
 if os.environ.get("AGENT2_PRIVATE_IP"):
     expected.append(os.environ["AGENT2_PRIVATE_IP"])
 assert hosts("api", 8002) == sorted(expected)
-assert hosts("backend", 8082) == ["127.0.0.1"]
+assert not {"worker", "backend"}.intersection(services)
 assert not services["db"].get("ports")
 '
 }

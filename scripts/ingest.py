@@ -30,7 +30,7 @@ def main():
     parser.add_argument(
         "--persist",
         action="store_true",
-        help="store real news and forward it to Spring",
+        help="store real news and Live observations atomically",
     )
     args = parser.parse_args()
     raw = json.loads(
@@ -41,8 +41,6 @@ def main():
     article = Article.model_validate(raw)
     result = process(article, "rag" if args.live else "rules", args.persist)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    if args.persist:
-        print("Spring 전송 건수", database.dispatch(), file=sys.stderr)
 
 
 if __name__ == "__main__":

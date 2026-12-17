@@ -191,30 +191,6 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual({r.factor_id for r in rows}, {"F80", "F61"})
         self.assertIsNone(rows[-1].value)
 
-    def test_outbox_waits_on_error(self):
-        with patch("app.database.connection") as conn, patch(
-            "httpx.post", side_effect=httpx.ConnectError("offline")
-        ):
-            execute = conn.return_value.__enter__.return_value.execute
-            execute.return_value.fetchone.return_value = ("id", {})
-            with self.assertRaises(RuntimeError):
-                database.dispatch()
-            self.assertEqual(execute.call_count, 1)
-
-    def test_outbox_acks_delivery(self):
-        with patch("app.database.connection") as conn, patch(
-            "httpx.post",
-            return_value=httpx.Response(
-                200,
-                json={"batchId": "id"},
-                request=httpx.Request("POST", "http://localhost"),
-            ),
-        ):
-            execute = conn.return_value.__enter__.return_value.execute
-            execute.return_value.fetchone.side_effect = [("id", {}), None]
-            self.assertEqual(database.dispatch(), 1)
-            self.assertIn("UPDATE agent2.articles", execute.call_args_list[1].args[0])
-
     def test_input_time_is_not_target_year(self):
         self.assertEqual(
             process(self.article, "rules", now=NOW)["availableAt"], NOW.isoformat()

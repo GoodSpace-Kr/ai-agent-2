@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AI Agent 2 · 뉴스, 주가, 재무제표",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "paths": {
     "/v1/prices/daily": {
@@ -229,10 +229,54 @@
         }
       }
     },
+    "/v1/factors/{ticker}": {
+      "get": {
+        "summary": "종목별 최신 Live 팩터 관측값 최대 500건",
+        "operationId": "ticker_factors_v1_factors__ticker__get",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Observation"
+                  },
+                  "title": "Response Ticker Factors V1 Factors  Ticker  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/news": {
       "post": {
         "summary": "Agent 1의 extract-v1 기사 분석",
-        "description": "기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live만 Spring으로 전달합니다.\n\nLive의 returnForecast.predictions는 다음 야간 거래 재개 후 15분간의 종목별 예상 수익률입니다.\nexpectedReturn은 소수 단위(0.012 = +1.2%)이며 계산할 수 없으면 null과 사유를 반환합니다.",
+        "description": "기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live 기사와 팩터 관측값은 한 트랜잭션에서 저장합니다.\n\nLive의 returnForecast.predictions는 다음 야간 거래 재개 후 15분간의 종목별 예상 수익률입니다.\nexpectedReturn은 소수 단위(0.012 = +1.2%)이며 계산할 수 없으면 null과 사유를 반환합니다.",
         "operationId": "news_v1_news_post",
         "parameters": [
           {
@@ -1117,6 +1161,64 @@
           "events"
         ],
         "title": "NewsResponse"
+      },
+      "Observation": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "ticker": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,15}$",
+            "title": "Ticker"
+          },
+          "factor_id": {
+            "type": "string",
+            "title": "Factor Id"
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At"
+          },
+          "factor_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Value"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "evidence": {
+            "type": "string",
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "batch_id",
+          "event_id",
+          "ticker",
+          "factor_id",
+          "available_at",
+          "factor_value",
+          "state",
+          "evidence"
+        ],
+        "title": "Observation"
       },
       "Receipt": {
         "properties": {

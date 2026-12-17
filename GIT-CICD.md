@@ -28,7 +28,7 @@ git push -u origin main
 
 ## 2. 앞으로 개발할 때
 
-하나의 저장소에서 FastAPI, Spring Boot, 연구 코드, 팩터 정의, DB 스키마, 배포 설정을 함께 버전 관리한다. Agent 1과는 `data/extract-v1.schema.json`을 기준으로 연동한다. 다른 팀이 소유한 Agent 1의 코드는 이 저장소에 포함되지 않는다.
+하나의 저장소에서 FastAPI, 연구 코드, 팩터 정의, DB 스키마, 배포 설정을 함께 버전 관리한다. Agent 1과는 `data/extract-v1.schema.json`을 기준으로 연동한다. 다른 팀이 소유한 Agent 1의 코드는 이 저장소에 포함되지 않는다.
 
 ```bash
 git switch main
@@ -87,7 +87,7 @@ bash ops/package.sh "$HOME/Downloads/agent2-ec2.tar.gz"
 
 ### 기존 사설망 API 주소 유지
 
-기본 바인딩은 루프백이다. 기존 서버가 VPC 내부에서도 API를 제공한다면 첫 자동 배포 전에 서버의 `~/agent2-ec2/runtime/api-private-ip` 파일에 해당 인스턴스에 할당된 사설 IPv4 한 개를 적는다. 이후 배포마다 API 8002에만 이 주소를 추가한다. Spring 8082는 루프백으로 유지하며 PostgreSQL은 호스트에 게시하지 않는다. 보안 그룹은 별도로 관리한다. 설정을 끄려면 해당 파일을 치운 뒤 재배포한다.
+기본 바인딩은 루프백이다. 기존 서버가 VPC 내부에서도 API를 제공한다면 첫 자동 배포 전에 서버의 `~/agent2-ec2/runtime/api-private-ip` 파일에 해당 인스턴스에 할당된 사설 IPv4 한 개를 적는다. 이후 배포마다 API 8002에만 이 주소를 추가한다. PostgreSQL은 호스트에 게시하지 않는다. 보안 그룹은 별도로 관리한다. 설정을 끄려면 해당 파일을 치운 뒤 재배포한다.
 
 ## 5. 배포와 장애 대응
 

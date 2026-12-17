@@ -1,10 +1,10 @@
 # Agent 2 백엔드 연동 가이드
 
-**API v1.1.0** · 2026-12-16 · 코드 `646bd28` · 기사 입력 규격 `extract-v1`
+**API v1.2.0** · 2026-12-17 · 기사 입력 규격 `extract-v1`
 
 [OpenAPI 3.1 명세](openapi.json) · [로컬 Swagger UI](http://127.0.0.1:8002/docs) · [실행 중인 서버의 원본 스키마](http://127.0.0.1:8002/openapi.json)
 
-**Live 뉴스의 예상 수익률**은 [4절](#live-예상-수익률)의 `returnForecast.predictions[].expectedReturn`에서 확인한다. [6절](#6-연구-결과-및-내부-서비스)의 `GET /v1/research/reopen`은 마지막 연구 실행 결과를 반환한다. 두 값의 계산 시점은 다를 수 있다.
+**Live 뉴스의 예상 수익률**은 [4절](#live-예상-수익률)의 `returnForecast.predictions[].expectedReturn`에서 확인한다. [6절](#6-연구-결과-및-관측값-조회)의 `GET /v1/research/reopen`은 마지막 연구 실행 결과를 반환한다. 두 값의 계산 시점은 다를 수 있다.
 
 뉴스의 `timeline`을 생략하면 Live로 처리된다. 과거 기사를 재현할 때는 **`timeline=backfill`과 `publishedAt`을 함께 지정**한다. 일봉·1분봉·재무제표는 두 모드가 같은 저장소를 사용한다.
 
@@ -15,7 +15,8 @@
 | 메서드 | 경로 | 응답 또는 저장 효과 |
 |---|---|---|
 | GET | `/health` | 모드, 종목, 팩터 수, 모델 설정을 확인한다. DB와 외부 API 연결은 점검하지 않는다. |
-| GET | `/v1/factors` | 80개 팩터의 정의를 반환한다. 종목별 관측값은 내부 Spring에서 조회한다. |
+| GET | `/v1/factors` | 80개 팩터의 정의를 반환한다. |
+| GET | `/v1/factors/{ticker}` | 저장된 Live 팩터 관측값을 최신순으로 최대 500개 조회한다. |
 | POST | `/v1/prices/daily` | 일봉을 `agent2.daily_prices`에 저장한다. |
 | POST | `/v1/prices/minute` | 1분봉을 `agent2.minute_prices`에 저장한다. |
 | POST | `/v1/financials` | 분기 재무 스냅샷을 `agent2.financials`에 저장한다. |
@@ -203,9 +204,9 @@ curl --fail-with-body -H 'Content-Type: application/json' --data-binary @financi
 | 쿼리 | 검색 기준 시각 `contextAsOf` | 저장과 전달 |
 |---|---|---|
 | `?timeline=live&persist=false` (기본) | `availableAt` 또는 수신 시각 | 분석 후 응답만 반환 |
-| `?timeline=live&persist=true` | 위와 동일 | DB에 저장하고 내부 Spring으로 비동기 전달 |
+| `?timeline=live&persist=true` | 위와 동일 | 기사와 Live 팩터 관측값을 한 트랜잭션으로 저장 |
 | `?timeline=backfill&persist=false` | 필수 `publishedAt` | 과거 시점 기준 미리보기 |
-| `?timeline=backfill&persist=true` | 필수 `publishedAt` | 과거 기사와 사건을 별도로 저장하고 Spring 전송에서 제외 |
+| `?timeline=backfill&persist=true` | 필수 `publishedAt` | 과거 기사와 사건만 저장하고 Live 관측값에서 제외 |
 
 저장하려면 `AGENT_MODE=rag`와 실제 기사가 필요하다. 미리보기는 저장된 응답 캐시를 사용하지 않는다. 아래 예제를 `article.json`으로 저장하면 두 가지 미리보기를 비교할 수 있다.
 
@@ -396,7 +397,7 @@ done
 | batchId | Live 키는 [source, newsId, version], Backfill 키는 ["backfill", source, newsId, version]이다. 공백 없는 UTF-8 JSON 배열의 SHA-256 해시를 사용한다. 서버가 반환한 ID를 그대로 보관한다. |
 | timeline, publishedAt | 분석 시간축과 기사 발행 시각이다. Live에서는 발행 시각이 null일 수 있다. |
 | contextAsOf, scoredAt | 자료 검색 기준 시각과 실제 분석 완료 시각이다. 연구에 반영하는 시점은 7절에서 설명한다. |
-| persisted | true이면 Agent 2 DB에 저장된 상태다. 내부 Spring 전달 완료 여부는 나타내지 않는다. |
+| persisted | true이면 Agent 2 DB에 저장된 상태다. Live에서는 해당 기사의 팩터 관측값도 함께 커밋한다. 매핑이 없으면 관측값은 0건이다. |
 | availableAt, timeBasis | 처리 기준 시각과 출처. provided는 요청 제공, received는 서버 수신 기준이다. |
 | extractorModel, mapperModel, embeddingModel, scoringVersion | 추출·매핑·임베딩·점수 버전 추적용 메타데이터다. rules 모드에서는 뒤 3개가 null이다. |
 | events[].index, eventId | 입력 배열의 0 기반 위치와 사건 ID. 동일 기사의 중복 사건에는 같은 eventId가 올 수 있다. |
@@ -468,7 +469,7 @@ done
 - 실데이터 Backfill 중 평가 표본이 있는 실행에서 가장 최근 날짜의 Ridge 가중치 한 세트를 가져온다. 같은 날짜면 나중에 저장한 실행을 쓴다. `runId`와 `weightsDate`로 확인할 수 있다. 모델 성능 기준을 통과했다는 의미는 아니다.
 - Live 전용 가산점은 없다. 의미 기반 뉴스 점수는 Live의 경우 `availableAt`, Backfill은 `publishedAt`부터 예측 마감까지 72시간마다 절반으로 감소한다. 학습된 팩터별 계수는 별도로 적용한다.
 - 개별 기사 응답은 뉴스 수집 완료를 가정하지 않는다. 관측되지 않은 입력은 학습 시 중앙값으로 대체하고 `imputedFactors`에 표시한다. 일괄 연구의 `coverage.csv` 규칙은 그대로 유지한다.
-- `persist=true`인 Live 요청은 예측도 기사와 함께 저장하고 Spring으로 전송한다. 같은 본문을 재전송하면 최초 응답을 반환한다. 이전 저장분에는 이 필드가 없을 수 있다. Backfill 응답에서는 생략한다.
+- `persist=true`인 Live 요청은 예측도 기사와 함께 저장한다. 같은 본문을 재전송하면 최초 응답을 반환한다. 이전 저장분에는 이 필드가 없을 수 있다. Backfill 응답에서는 생략한다.
 
 #### 예상 수익률이 없을 때
 
@@ -499,7 +500,7 @@ HTTP 200이어도 예측값이 없을 수 있다. 먼저 `returnForecast.reason`
 {"detail":"저장은 실제 기사와 rag 모드에서만 가능합니다."}
 ```
 
-`persist=true`에서 같은 기사 키와 같은 입력이 이미 저장돼 있으면 기존 결과를 반환한다. 미리보기는 이 저장 캐시를 사용하지 않는다. 정정 기사 덮어쓰기 API는 없다. 요청은 동기식이며 사건별로 외부 호출이 이어질 수 있다. 팀 백엔드에서는 기사 단위의 작업 큐를 권장한다. 내부 워커의 전송 제한 10초를 뉴스 분석 요청의 제한 시간으로 그대로 쓰지 않는다.
+`persist=true`에서 같은 기사 키와 같은 입력이 이미 저장돼 있으면 기존 결과를 반환한다. 미리보기는 이 저장 캐시를 사용하지 않는다. 정정 기사 덮어쓰기 API는 없다. 요청은 동기식이며 사건별로 외부 호출이 이어질 수 있다. 팀 백엔드에서는 기사 단위의 작업 큐를 권장한다.
 
 ## 5. 단일 사건과 기사 입력의 차이
 
@@ -561,7 +562,7 @@ Event는 `published_at ≤ available_at ≤ as_of`를 만족해야 한다. 시�
 }
 ```
 
-## 6. 연구 결과 및 내부 서비스
+## 6. 연구 결과 및 관측값 조회
 
 ### GET /v1/research/reopen
 
@@ -600,21 +601,17 @@ Event는 `published_at ≤ available_at ≤ as_of`를 만족해야 한다. 시�
 }
 ```
 
-### 내부 Spring 수신기 · 8082
+### GET /v1/factors/{ticker}
 
-팀 백엔드에서 직접 호출할 필요가 없다. 현재 저장 경로를 교체할 때만 아래 계약이 필요하다.
+팀 Spring은 기존처럼 Agent 2의 8002 포트로 `POST /v1/news?persist=true`를 호출하고 응답을 받는다. 추가 콜백은 없다. 기사 주체와 별개로 실제 대상은 `events[].mappings[].ticker`에서 확인한다.
 
-| 경로 | 처리 |
-|---|---|
-| POST /v1/batches | 워커가 4절의 Live Batch 전체를 보낸다. synthetic=false, persisted=true인 실제 분석 결과만 저장한다. |
-| GET /v1/factors/{ticker} | 해당 종목의 관측값을 available_at 내림차순 최대 500개 반환한다. 예시는 NVDA다. |
-| GET /health | 저장한 배치 수를 batches로 반환한다. |
+```bash
+curl -fsS "$BASE/v1/factors/NVDA"
+```
 
-신규 저장 시 200과 `{"batchId":"<요청과 같은 ID>","rows":2}`, 같은 내용 재수신 시 200과 `{"batchId":"<요청과 같은 ID>","duplicate":true}`를 반환한다. 다른 본문은 409, 잘못된 배치는 422다. 워커가 2xx와 같은 batchId를 확인해야 전달 완료가 기록된다. 한 번에 최대 50건 처리하고 약 15초 대기한다. 전송 오류 시 다음 주기에 다시 시도하며, 오래된 실패 건이 이후 전달을 지연시킬 수 있다.
+대문자 종목 코드를 사용한다. 응답은 `available_at` 내림차순 최대 500행이며 관측값이 없으면 빈 배열이다. 각 행에는 `batch_id`, `event_id`, `ticker`, `factor_id`, `available_at`, `factor_value`, `state`, `evidence`가 있다. evidence는 근거 ID 배열을 JSON 문자열로 저장한 값이다. REVIEW 행의 factor_value는 null이다. 최근 결과와 대조할 때 batch_id로 해당 배치를 구분한다.
 
-현재 Compose의 전송 주소는 `http://backend:8082/v1/batches`다. 여기서 backend는 Agent 2 스택의 내부 서비스 이름이다. Live 연구 데이터 추출은 같은 PostgreSQL의 `factor_api.observations`와 `agent2.articles`를 조인한다. 수신기만 외부 주소로 바꾸면 이 경로에 관측값이 쌓이지 않을 수 있다.
-
-Backfill은 `agent2.articles`의 분석 결과에서 직접 관측값을 추출한다. 워커가 과거 기사를 전달하지 않는 것이 정상이다. Live에서도 `persisted=true`는 내부 Spring의 수신 확인과 별개다. 기사 처리 결과에서 실제 적용 종목은 `events[].mappings[].ticker`를 사용한다.
+FastAPI가 PostgreSQL의 기사, 사건, 임베딩, `factor_api.batches` 및 `factor_api.observations`를 함께 저장한다. 일부 저장에 실패하면 전체를 롤백한다. Live 연구는 관측값과 기사를 조인한다. Backfill은 `agent2.articles`의 분석 결과에서 직접 읽는다.
 
 ## 7. 연구 실행과 시점 기준
 
@@ -632,7 +629,7 @@ Backfill은 `agent2.articles`의 분석 결과에서 직접 관측값을 추출�
 주가·재무 API로 적재한 자료는 연구 실행 시 `--market-db`로 선택한다. 이 옵션은 공통 DB의 세 테이블을 같은 시점에 읽어 연구 입력 폴더 아래 `market/`에 내보낸다. 직접 준비한 상위 폴더의 CSV는 유지한다. 뉴스, 수집 상태, 거래일 달력은 [기존 연구 입력 방식](../OVERNIGHT.md)을 따른다.
 
 ```bash
-# Live 뉴스가 필요하면 내부 전달을 확인하고 coverage.csv와 함께 준비한다.
+# Live 뉴스가 필요하면 관측값을 조회하고 coverage.csv와 함께 준비한다.
 .venv/bin/python -m scripts.research_db export --mode live
 # Live 연구에는 분봉이 필요하다.
 zsh run-research.command --mode live --market-db
@@ -646,9 +643,9 @@ zsh run-research.command --mode backfill --market-db --store
 
 ## 8. 별도 EC2 간 연결 준비
 
-기본 EC2 Compose 설정은 포트 8002와 8082를 호스트의 `127.0.0.1`에만 연결한다. 같은 VPC여도 다른 EC2의 localhost로는 연결할 수 없다. 실제 운영 주소와 배포 버전은 이 문서의 검증 범위에 포함되지 않는다.
+기본 EC2 Compose 설정은 포트 8002를 호스트의 `127.0.0.1`에만 연결한다. 같은 VPC여도 다른 EC2의 localhost로는 연결할 수 없다. 실제 운영 주소와 배포 버전은 이 문서의 검증 범위에 포함되지 않는다.
 
-사설망 연동 시 서버 담당자에게 백엔드에서 접근 가능한 Agent 2 주소를 확인한다. 연결이 실패하면 먼저 Agent 2 호스트의 `/health`를 확인하고, 백엔드에서 사용하는 주소·포트 게시 설정·보안 그룹과 라우팅을 점검한다. 팀 백엔드는 8002만 사용한다. 8082와 5432는 내부 서비스용이다.
+사설망 연동 시 서버 담당자에게 백엔드에서 접근 가능한 Agent 2 주소를 확인한다. 연결이 실패하면 먼저 Agent 2 호스트의 `/health`를 확인하고, 백엔드에서 사용하는 주소·포트 게시 설정·보안 그룹과 라우팅을 점검한다. 팀 백엔드는 8002만 사용한다. 5432는 DB 내부 통신용이다.
 
 ```bash
 # AGENT2_BASE_URL에는 백엔드에서 접근 가능한 실제 기본 주소를 설정한다.

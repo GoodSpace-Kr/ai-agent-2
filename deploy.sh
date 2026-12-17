@@ -20,7 +20,7 @@ dc(){
 dc --profile batch config --quiet
 case "${1:-help}" in
   start)
-    dc build api backend
+    dc build api
     if [[ ! -s runtime/secrets/openai ]]; then
       read -rs -p 'Paste a separate OpenAI key for this server (hidden): ' token
       printf '\n'
@@ -29,12 +29,23 @@ case "${1:-help}" in
       unset token
     fi
     chmod 600 runtime/secrets/openai
-    dc up -d --wait --wait-timeout 240 db backend
+    dc up -d --wait --wait-timeout 240 db
     dc run --no-deps --rm api python -m scripts.index_db
     dc run --no-deps --rm api python -m scripts.seed
-    dc up -d --wait --wait-timeout 240 api worker
+    dc up -d --wait --wait-timeout 240 api
     curl -fsS http://127.0.0.1:8002/health; echo
-    curl -fsS http://127.0.0.1:8082/health; echo
+    curl -fsS http://127.0.0.1:8002/v1/factors/NVDA -o /dev/null
+    # The old API has stopped accepting requests. Finish its pending Live rows.
+    dc exec -T api python -c 'from app.database import recover_live; print("Recovered Live batches", recover_live())'
+    # Retire only the two former services in this project. Leave volumes and batch jobs alone.
+    for service in worker backend; do
+      ids=$(sudo docker ps -aq --filter "label=com.docker.compose.project=agent2-ec2" \
+        --filter "label=com.docker.compose.service=$service")
+      for id in $ids; do
+        sudo docker stop "$id"
+        sudo docker rm "$id"
+      done
+    done
     dc ps
     ;;
   demo|demo-qlib|research|qlib)
@@ -96,7 +107,7 @@ case "${1:-help}" in
     dc exec -T api python -m scripts.research_db "$1"
     ;;
   status) dc ps ;;
-  logs) dc logs --tail 60 api worker backend ;;
+  logs) dc logs --tail 60 api db ;;
   stop) dc stop ;;
   backup)
     dest="runtime/backups/agent2-$(date -u +%Y%m%dT%H%M%SZ).dump"

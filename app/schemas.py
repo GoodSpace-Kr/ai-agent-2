@@ -13,6 +13,17 @@ class StrictModel(BaseModel):
     )
 
 
+class Observation(StrictModel):
+    batch_id: str
+    event_id: str
+    ticker: Symbol
+    factor_id: str
+    available_at: AwareDatetime
+    factor_value: float | None
+    state: str
+    evidence: str
+
+
 class ReturnPrediction(StrictModel):
     ticker: Symbol
     expectedReturn: float | None = Field(

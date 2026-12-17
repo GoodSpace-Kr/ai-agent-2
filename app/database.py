@@ -1,9 +1,11 @@
 from contextlib import contextmanager
-import os
+from datetime import datetime
+import json
+import re
 
-from app.catalog import ROOT, search_documents
+from app.catalog import ROOT, search_documents, FACTORS, SYMBOLS
 from app.rag import embed, setting
-from app.schemas import Event
+from app.schemas import Event, Mapping
 
 
 @contextmanager
@@ -199,42 +201,109 @@ def commit_article(article, result, pending):
                 vector,
                 event=event.event_id,
             )
+        if result["timeline"] == "live":
+            store_observations(conn, result)
     return result
 
 
-def dispatch(limit=50):
-    import httpx
-
-    count = 0
-    for _ in range(limit):
-        with connection() as conn:
-            row = conn.execute(
-                """SELECT batch_id,result FROM agent2.articles
-                WHERE delivered_at IS NULL AND coalesce(result->>'timeline','live')='live'
-                ORDER BY stored_at LIMIT 1 FOR UPDATE SKIP LOCKED"""
-            ).fetchone()
-            if not row:
-                break
-            try:
-                response = httpx.post(
-                    os.getenv("FACTOR_BACKEND_URL", "http://127.0.0.1:8082/v1/batches"),
-                    json=row[1],
-                    timeout=10,
-                    trust_env=False,
-                )
-                response.raise_for_status()
-                if response.json()["batchId"] != row[0]:
-                    raise ValueError()
-            except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                raise RuntimeError(
-                    "백엔드 확인 실패. 결과는 보관되며 다음 전송 시 재시도합니다."
-                ) from None
-            conn.execute(
-                "UPDATE agent2.articles SET delivered_at=now() WHERE batch_id=%s",
-                (row[0],),
+def observation_rows(result):
+    """Validate the same boundaries for new articles and pre-upgrade Live batches."""
+    batch = result["batchId"]
+    if (
+        not re.fullmatch(r"[a-f0-9]{64}", batch)
+        or result["version"] != "extract-v1"
+        or result.get("timeline", "live") != "live"
+        or result["synthetic"] is not False
+        or result["persisted"] is not True
+    ):
+        raise ValueError("Invalid persisted Live batch")
+    available = datetime.fromisoformat(result["availableAt"].replace("Z", "+00:00"))
+    if available.tzinfo is None:
+        raise ValueError("Missing timestamp offset")
+    for event in result["events"]:
+        eid = event["eventId"]
+        if not eid.startswith(f"news:{batch}:") or len(eid) > 160:
+            raise ValueError("Invalid event ID")
+        for raw in event["mappings"]:
+            m = Mapping.model_validate(raw)
+            if m.ticker not in SYMBOLS or m.factor_id not in FACTORS:
+                raise ValueError("Unknown ticker or factor")
+            semantic = FACTORS[m.factor_id]["route"] == "semantic"
+            if m.status != "REVIEW" and (m.status == "SCORED") != semantic:
+                raise ValueError("Incompatible factor state")
+            yield (
+                batch,
+                eid,
+                m.ticker,
+                m.factor_id,
+                available,
+                m.value,
+                m.status,
+                json.dumps(m.evidence_ids, ensure_ascii=False),
             )
-            count += 1
-    return count
+
+
+def store_observations(conn, result):
+    """Use the caller's transaction. Never overwrite an earlier, different batch."""
+    rows = list(observation_rows(result))
+    batch = result["batchId"]
+    body = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    inserted = conn.execute(
+        """INSERT INTO factor_api.batches(batch_id, body) VALUES (%s,%s)
+           ON CONFLICT DO NOTHING RETURNING batch_id""",
+        (batch, body),
+    ).fetchone()
+    if inserted:
+        if rows:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO factor_api.observations
+                       (batch_id,event_id,ticker,factor_id,available_at,factor_value,state,evidence)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    rows,
+                )
+    elif not conn.execute(
+        "SELECT 1 FROM factor_api.batches WHERE batch_id=%s AND body::jsonb=%s::jsonb",
+        (batch, body),
+    ).fetchone():
+        raise EventConflict("기존 팩터 배치와 기사 결과가 다릅니다.")
+    # Also makes this release safe to roll back to a legacy outbox reader.
+    conn.execute(
+        "UPDATE agent2.articles SET delivered_at=now() WHERE batch_id=%s AND delivered_at IS NULL",
+        (batch,),
+    )
+
+
+def recover_live():
+    """Drain the legacy backlog on upgrade, without new inference or HTTP calls."""
+    count = 0
+    while True:
+        with connection() as conn:
+            pending = conn.execute(
+                """SELECT batch_id,result FROM agent2.articles
+                   WHERE delivered_at IS NULL AND coalesce(result->>'timeline','live')='live'
+                   AND result->>'synthetic'='false' AND result->>'persisted'='true'
+                   ORDER BY stored_at, batch_id LIMIT 100 FOR UPDATE"""
+            ).fetchall()
+            for batch, result in pending:
+                if batch != result["batchId"]:
+                    raise EventConflict("기사와 팩터 배치 ID가 다릅니다.")
+                store_observations(conn, result)
+                count += 1
+            if len(pending) < 100:
+                return count
+
+
+def observations(ticker):
+    from psycopg.rows import dict_row
+
+    with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            """SELECT batch_id,event_id,ticker,factor_id,available_at,factor_value,state,evidence
+               FROM factor_api.observations WHERE ticker=%s
+               ORDER BY available_at DESC, batch_id, event_id, factor_id LIMIT 500""",
+            (ticker,),
+        ).fetchall()
 
 
 def news_stats(event, vector, timeline="live"):

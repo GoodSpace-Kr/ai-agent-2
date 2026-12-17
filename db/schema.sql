@@ -46,11 +46,25 @@ CREATE TABLE IF NOT EXISTS agent2.articles (
     original jsonb NOT NULL,
     result jsonb NOT NULL,
     stored_at timestamptz NOT NULL DEFAULT now(),
-    delivered_at timestamptz
+    delivered_at timestamptz  -- Live projection complete, including older releases
 );
 CREATE INDEX IF NOT EXISTS pending_batches ON agent2.articles(stored_at) WHERE delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS pending_live_batches ON agent2.articles(stored_at)
  WHERE delivered_at IS NULL AND coalesce(result->>'timeline','live')='live';
+
+-- Preserve the existing Live observation contract across upgrades.
+CREATE SCHEMA IF NOT EXISTS factor_api;
+CREATE TABLE IF NOT EXISTS factor_api.batches (
+ batch_id varchar(64) PRIMARY KEY, body text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS factor_api.observations (
+ batch_id varchar(64) REFERENCES factor_api.batches(batch_id),
+ event_id varchar(160), ticker varchar(16), factor_id varchar(3),
+ available_at timestamp with time zone NOT NULL, factor_value double precision,
+ state varchar(20) NOT NULL, evidence text NOT NULL,
+ PRIMARY KEY(batch_id,event_id,ticker,factor_id)
+);
+CREATE INDEX IF NOT EXISTS obs_lookup ON factor_api.observations(ticker,available_at);
 
 CREATE TABLE IF NOT EXISTS agent2.financials(
  ticker text NOT NULL, available_at timestamptz NOT NULL, body jsonb NOT NULL,
@@ -100,7 +114,7 @@ CREATE TABLE IF NOT EXISTS agent2.factor_weights(
  PRIMARY KEY(run_id,trade_date,factor_id,model)
 );
 
--- Isolated replay ledger. No changes to articles, Spring observations or production weights.
+-- Isolated replay ledger. No changes to articles, Live observations or production weights.
 CREATE TABLE IF NOT EXISTS agent2.novelty_runs (
     run_id text PRIMARY KEY,
     timeline text NOT NULL CHECK (timeline IN ('live','backfill')),

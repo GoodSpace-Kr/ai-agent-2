@@ -24,5 +24,5 @@ else
   test "$?" = 1 || exit 1
 fi
 git archive --format=tar.gz --prefix=agent2-ec2/ -o "${1:?output path}" HEAD -- \
-  app backend data db research scripts tests requirements.txt Dockerfile.api Dockerfile.research \
+  app data db research scripts tests requirements.txt Dockerfile.api Dockerfile.research \
   .dockerignore compose.ec2.yaml deploy.sh install-docker.sh ops/check.sh ops/check-bindings.sh ops/compose-options.sh ops/compose.vpc.yaml

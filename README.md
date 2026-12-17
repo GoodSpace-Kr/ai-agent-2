@@ -12,7 +12,7 @@ Agent 1의 사건 묶음을 받아 기업·팩터·점수·근거를 반환한�
 
 ## 1. 이 맥에서 실행
 
-Docker Desktop과 OpenAI API 연결이 필요하다. 기존 PostgreSQL 볼륨과 .env를 유지한다. 프로젝트는 Java 21, Maven 3.9, Python 3.10 환경을 사용한다. 시작 스크립트가 맥의 Maven 캐시를 탐색하며 최초 PostgreSQL 드라이버와 빌드 의존성 다운로드에는 인터넷이 필요하다.
+Docker Desktop과 OpenAI API 연결이 필요하다. 기존 PostgreSQL 볼륨과 .env를 유지한다. Python 3.10 이상을 사용한다.
 
 ```bash
 cd /Users/ralph/BackEnd/ai-agent-2
@@ -21,15 +21,14 @@ zsh run-agent2.command
 
 1. PostgreSQL 컨테이너를 시작하고 OpenAI 임베딩으로 문서를 색인한다. 기존 로컬 벡터는 보존하고 새 모델에서 누락된 문서만 추가한다. 기존 문서 및 과거 사건의 본문도 OpenAI로 전송되며 사용료가 발생할 수 있다.
 2. 기업 자료 8건과 관계 3건의 ID, 임베딩 차원과 테슬라 예시 검색을 확인한다. 공식 발표 기반 과거 사건 4건을 같은 ID로 중복 없이 저장한다.
-3. Spring Boot를 빌드해 8082 포트에 띄운다. 최초 실행에서 스키마를 준비한다.
+3. 기존 DB에서 미처리된 Live 기사를 확인하고 팩터 관측값을 복구한다.
 4. 합의본에 있는 사건 2개를 각각 OpenAI로 검토한다. API 비용이 발생할 수 있다. F80과 F76을 검사한다. synthetic 입력은 기사·팩터 테이블에 저장하지 않는다.
-5. FastAPI를 8002 포트에서 시작하고, 15초 간격으로 미전달 기사를 Spring에 보낸다. Ctrl+C로 서버를 종료한다. DB 컨테이너는 유지한다.
+5. FastAPI를 8002 포트에서 시작한다. Live 기사는 FastAPI가 관측값까지 한 번에 저장한다. Ctrl+C로 서버를 종료한다. DB 컨테이너는 유지한다.
 
 실연결 확인 후 서버를 종료하려면 --check를 붙인다. 기동할 때마다 합의본 검토 비용이 발생하는 것을 피하려면 --skip-demo를 붙인다. API가 작동 중일 때 새 분석 요청에는 계속 비용이 발생한다. OpenAI 호출에 실패하면 규칙 결과로 대체하지 않는다.
 
 - [Agent 2 API 문서](http://127.0.0.1:8002/docs)
-- [Spring 상태](http://127.0.0.1:8082/health)
-- [저장된 NVIDIA 팩터](http://127.0.0.1:8082/v1/factors/NVDA)
+- [저장된 NVIDIA 팩터](http://127.0.0.1:8002/v1/factors/NVDA)
 
 별도 백업을 복원할 때 새 폴더에 압축을 풀고, 기존 로컬 .env를 보존한다. 새 DB라면 .env.example을 .env로 복사하고 POSTGRES_PASSWORD와 DATABASE_URL을 설정한다. URL 형식은 postgresql://agent2:암호@127.0.0.1:55432/agent2 이다. 기존 볼륨의 암호를 임의로 바꾸지 않는다. API 키는 기본적으로 /Users/ralph/BackEnd/api_keys에서 읽는다. Linux에서는 OPENAI_KEY_FILE로 마운트된 파일을 지정한다. .env, 문서, 로그, ZIP에 키를 넣지 않는다.
 
@@ -40,13 +39,12 @@ data/samples/extract-v1.json에 합의 원문, data/extract-v1.schema.json에 �
 | 요청 | 동작 |
 |---|---|
 | POST /v1/news | 합의본 미리보기. 기본적으로 저장하지 않는다 |
-| POST /v1/news?persist=true | 실제 뉴스만 기사 단위로 저장하고 전달 대기열에 넣는다 |
+| POST /v1/news?persist=true | 실제 뉴스만 기사와 팩터 관측값을 함께 저장한다 |
 | POST /v1/news?timeline=backfill&persist=true | 발행 시점 자료로 분석해 Backfill 전용 이력에 저장한다. 가상 지연은 연구 실행 시 적용한다 |
 | POST /v1/factor-mappings | 기존 사건 입력과 extract-v1 미리보기 호환. 기존 단건 형식은 과거 동작을 유지한다 |
 | GET /v1/factors | 팩터 정의 80개 |
 | GET /health | 실행 모드·모델 이름·종목. 외부 서비스 상태와는 별개 |
-| Spring POST /v1/batches | 완료된 기사를 중복 없이 수신 |
-| Spring GET /v1/factors/{ticker} | 최신 500개 조회. state에 SCORED, CALCULATED, REVIEW를 표시하고 factor_value에 값을 담는다 |
+| GET /v1/factors/{ticker} | 최신 500개 조회. state에 SCORED, CALCULATED, REVIEW를 표시하고 factor_value에 값을 담는다 |
 
 ```bash
 # Docker 없이 합성 GPU 구매 사건과 관계 자료로 OpenAI 채점을 한 번 확인한다. API 비용이 발생한다.
@@ -63,7 +61,6 @@ curl -fsS -H 'Content-Type: application/json' --data-binary @data/samples/extrac
 
 # 실제 기사를 DB에 저장한다. 합의본의 synthetic은 저장을 거부한다.
 .venv/bin/python -m scripts.ingest --live --persist real-extract.json
-.venv/bin/python -m scripts.dispatch
 ```
 
 원문 입력은 newsId, source, publishedAt, title, content를 포함한다. Agent 1의 모델과 서버는 별도다. extractorModel은 JSON의 model을 보존하고 mapperModel은 Agent 2의 실제 설정으로 표시한다. 채팅 기본값은 gpt-4.1-mini다. OPENAI_MODEL에서 변경할 수 있다. 근거 문장, 사건 필드, 대상 기업, 의미 팩터 정의, 검색 문서 일부를 OpenAI에 보낸다. store=false를 지정한다. 벡터와 DB 암호는 보내지 않는다. HTTP 실패 시 상태 코드만 알려준다. 서버는 로컬 전용이며 외부에 노출하지 않는다.
@@ -87,7 +84,7 @@ OpenAI는 사건별로 한 번의 호출에서 관련 종목과 정성 팩터를
 - agent2.company_profiles, company_relationships, events, document_chunks에 원자료와 벡터를 분리한다. 기존 문서 ID와 본문이 충돌하면 새 ID를 부여한다.
 - agent2.articles에 원본과 결과를 함께 저장한다. 동일 source, newsId, version과 동일 내용의 저장 재요청은 이전 결과를 사용하고, 내용이 다르면 409로 거부한다. 미리보기와 실패 후 재시도는 다시 과금될 수 있다.
 - 사건별 SHA-256 ID로 한 기사 내 같은 사건을 중복 처리하지 않는다. event_id와 공개 시각을 보존한다. 처리에 실패한 묶음은 부분 저장하지 않는다.
-- 전달 후 delivered_at을 기록한다. Spring이 꺼졌으면 다음 전송 때 다시 시도한다. factor_api.batches는 전체 결과, factor_api.observations는 조회용 팩터다. 원문이나 수치가 없는 후보는 학습값으로 내보내지 않는다.
+- FastAPI가 같은 트랜잭션에서 기록한다. factor_api.batches는 전체 결과, factor_api.observations는 조회용 팩터다. 원문이나 수치가 없는 후보는 학습값으로 내보내지 않는다.
 
 
 ## 4. 연구와 백테스트
@@ -96,7 +93,7 @@ OpenAI는 사건별로 한 번의 호출에서 관련 종목과 정성 팩터를
 
 ## 뉴스 신규성과 변경분 실험
 
-EC2에서 배포가 끝난 뒤 저장된 기사와 DB 분봉으로 실행한다. 자동 배포는 실험을 시작하지 않는다. API 응답의 `mappings[].value`, Spring 관측값, 운영 예측은 그대로 유지한다.
+EC2에서 배포가 끝난 뒤 저장된 기사와 DB 분봉으로 실행한다. 자동 배포는 실험을 시작하지 않는다. API 응답의 `mappings[].value`, Live 관측값, 운영 예측은 그대로 유지한다.
 
 ```bash
 bash deploy.sh novelty backfill

@@ -25,7 +25,7 @@
 
 ### 과거 기사 일괄 처리
 
-1. README의 초기화 절차로 PostgreSQL과 문서 색인을 준비하고 기존 API와 전송 워커를 새 버전으로 재시작한다. 연구용 Python 환경도 준비한다.
+1. README의 초기화 절차로 PostgreSQL과 문서 색인을 준비하고 기존 API를 새 버전으로 재시작한다. 연구용 Python 환경도 준비한다.
 2. `data/backfill/news.jsonl`에 Agent 1의 extract-v1 JSON을 한 줄에 한 기사씩 넣는다. 각 기사에 시간대가 있는 `publishedAt`이 필수다. 원문이라면 `newsId`, `source`, `publishedAt`, `title`, `content`를 넣고 Agent 1 서버를 실행한다.
 3. 같은 기간의 분봉을 `data/backfill/bars.csv`에 넣으면 백테스트까지 실행한다. 분봉이 없으면 일별 팩터와 시각 기록을 먼저 저장한다. 일봉·재무·달력·수집 기록도 같은 폴더에 넣을 수 있다.
 4. 아래 두 명령 중 입력에 맞는 한 줄을 실행한다. 실제 기사 분석에는 OpenAI 비용이 발생한다.
@@ -40,7 +40,7 @@ zsh run-research.command --mode backfill --news data/backfill/news.jsonl --raw
 
 기사 발행 순서로 분석하고 기사마다 저장한다. 같은 ID·내용의 Backfill 기사는 이전 분석을 재사용한다. 실패하면 같은 명령으로 이어서 실행할 수 있다. 원문 모드는 Agent 1을 다시 호출한다. 같은 ID의 내용이 달라지면 중단한다. 이후 단계에서는 DB에 누적된 Backfill 기사 전체를 `events.csv`로 내보낸다. 이전 기사보다 오래된 뉴스를 뒤늦게 추가해도 기존 기사는 다시 채점하지 않으므로 최초 입력에 전체 이력을 포함하는 편이 좋다.
 
-Backfill은 발행 시점까지 공개된 문서와 재무, 앞서 발행된 Backfill 기사만 검색한다. 기업·관계 근거가 당시 없으면 해당 팩터가 생성되지 않을 수 있다. 현재 모델 자체가 알고 있는 후속 정보까지 제거할 수는 없다. Live와 기사 ID 및 뉴스 검색 이력을 구분하고 Spring 전송과 실시간 예측 API에서 Backfill을 제외한다.
+Backfill은 발행 시점까지 공개된 문서와 재무, 앞서 발행된 Backfill 기사만 검색한다. 기업·관계 근거가 당시 없으면 해당 팩터가 생성되지 않을 수 있다. 현재 모델 자체가 알고 있는 후속 정보까지 제거할 수는 없다. Live와 기사 ID 및 뉴스 검색 이력을 구분하고 Live 관측값과 실시간 예측 API에서 Backfill을 제외한다.
 
 ### 이미 채점한 사건으로 재실행
 
@@ -113,7 +113,7 @@ bars.csv만 있으면 직전 재개 구간의 5·10·15분 수익률을 입력 �
 | coverage.csv | 뉴스 수집이 정상 완료된 거래일·티커별 complete=1. 누락 또는 0이면 뉴스 값을 미확인으로 둔다. 미확인과 신규 사건 없음은 구분한다. |
 | calendar.csv | 거래소별 달력 교체용. 첫 거래일 전날의 실제 야간 개장 시각을 기입한다. |
 
-업무용 PostgreSQL과 연결하려면 먼저 Agent 2 초기화와 Spring 테이블 생성을 완료한다. 재무 입력, 사건 내보내기, 모델 연구, 결과 기록 순서다.
+업무용 PostgreSQL과 연결하려면 먼저 관측값 테이블을 포함한 Agent 2 초기화를 완료한다. 재무 입력, 사건 내보내기, 모델 연구, 결과 기록 순서다.
 
     .venv/bin/python -m scripts.research_db financials
     .venv/bin/python -m scripts.research_db export

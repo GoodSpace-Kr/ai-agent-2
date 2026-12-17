@@ -5,7 +5,6 @@ __pycache__/
 .DS_Store
 .pytest_cache/
 *.log
-backend/target/
 results/live/
 *.private.*
 api_keys
