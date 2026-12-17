@@ -87,6 +87,7 @@ def main():
         action="store_true",
         help="Use shared DB financials without importing CSV",
     )
+    parser.add_argument("--delay-minutes", type=int, default=3)
     args = parser.parse_args()
     src = ROOT / "data/backfill"
     if (src / "SYNTHETIC").exists():
@@ -97,7 +98,8 @@ def main():
             financials(conn, src)
     replay(args.news, args.raw)
     with connection() as conn:
-        export(conn, src, "backfill")
+        conn.autocommit = True
+        export(conn, src, "backfill", args.delay_minutes)
 
 
 if __name__ == "__main__":

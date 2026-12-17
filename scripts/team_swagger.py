@@ -40,6 +40,7 @@ def documented_spec():
                 "persisted": False,
                 "events": [
                     {
+                        "eventId": "example-event",
                         "mappings": [
                             {
                                 "ticker": "NVDA",
@@ -47,7 +48,7 @@ def documented_spec():
                                 "status": "SCORED",
                                 "value": 0.4,
                             }
-                        ]
+                        ],
                     }
                 ],
                 **response,

@@ -114,7 +114,7 @@ CREATE TABLE IF NOT EXISTS agent2.factor_weights(
  PRIMARY KEY(run_id,trade_date,factor_id,model)
 );
 
--- Isolated replay ledger. No changes to articles, Live observations or production weights.
+-- Immutable replay runs and the separate append-only live-delta-v1 decision log.
 CREATE TABLE IF NOT EXISTS agent2.novelty_runs (
     run_id text PRIMARY KEY,
     timeline text NOT NULL CHECK (timeline IN ('live','backfill')),

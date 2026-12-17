@@ -387,6 +387,14 @@ def process(article, mode, persist=False, now=None, *, timeline="live"):
     if timeline == "live":
         from app.forecast import forecast
 
+        if (
+            mode == "rag"
+            and not article.synthetic
+            and any(m["status"] == "SCORED" for e in results for m in e["mappings"])
+        ):
+            from app.live_delta import finish_live
+
+            return finish_live(article, result, pending)
         result["returnForecast"] = forecast(result)
     if persist:
         return database.commit_article(article, result, pending)

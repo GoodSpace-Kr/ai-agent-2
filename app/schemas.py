@@ -22,6 +22,24 @@ class Observation(StrictModel):
     factor_value: float | None
     state: str
     evidence: str
+    classification: str | None = None
+    delta_score: float | None = None
+    state_score: float | None = None
+
+
+class FactorDelta(StrictModel):
+    eventId: str
+    ticker: Symbol
+    factorId: str
+    classification: Literal[
+        "NEW", "REPEAT", "UPDATE", "REVERSAL", "STALE", "UNRESOLVED"
+    ]
+    previousEventId: str | None
+    previousState: float | None
+    stateScore: float | None
+    deltaScore: float | None = Field(
+        ge=-2, le=2, description="실제 누적할 변경분. 보류 시 null"
+    )
 
 
 class ReturnPrediction(StrictModel):
@@ -35,6 +53,7 @@ class ReturnPrediction(StrictModel):
 
 
 class ReturnForecast(StrictModel):
+    scorePolicy: str | None = None
     target: Literal["BOATS_15M"]
     provisional: Literal[True]
     asOf: AwareDatetime
@@ -53,6 +72,7 @@ class NewsResponse(BaseModel):
     timeline: Literal["live", "backfill"]
     persisted: bool
     events: list[dict]
+    factorDeltas: list[FactorDelta] | None = None
     returnForecast: ReturnForecast | None = Field(
         None, description="Live 기사 분석 시점의 잠정 예측. Backfill은 제외"
     )

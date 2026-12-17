@@ -143,6 +143,47 @@ class DeltaTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decisions(bad, "backfill", 3)
 
+    def test_production_model_reads_only_confirmed_changes(self):
+        from research.overnight import apply_deltas, score_history, news_rows
+
+        ev = apply_deltas(score_history(self.events, "backfill"), "backfill")
+        self.assertEqual(
+            ev[ev.factor_id == "F76"].factor_value.tolist(), [0.6, 0, 0.2, -1.4]
+        )
+        self.assertEqual(ev[ev.factor_id == "F63"].factor_value.tolist(), [7])
+        day = list(news_rows(self.cal, "NVDA", ev, None, "backfill"))[1]
+        self.assertTrue("F61" not in day or pd.isna(day["F61"]))
+        expected = 0.6 * 2 ** (-3 / 72) + 0.2 * 2 ** (-1 / 72) - 1.4 * 2 ** (-0.5 / 72)
+        self.assertAlmostEqual(day["F76_h72"], expected)
+
+    def test_live_decision_clock_and_backfill_version(self):
+        from research.overnight import apply_deltas, score_history, DELTA_POLICY
+
+        live = self.events.head(1).assign(
+            timeline="live", novelty_ready_at=self.cut + pd.Timedelta(seconds=1)
+        )
+        self.assertGreater(
+            apply_deltas(score_history(live), "live").ready_at.iloc[0], self.cut
+        )
+        with TemporaryDirectory() as temp:
+            src = Path(temp)
+            self.events.assign(score_policy=DELTA_POLICY, delay_minutes=3).to_csv(
+                src / "events.csv", index=False
+            )
+            result = study(
+                src, src / "out", self.cut + pd.Timedelta(days=3), mode="backfill"
+            )
+            self.assertEqual(result["score_policy"], DELTA_POLICY)
+            self.assertEqual(result["decision_run"], "demo")
+            with self.assertRaises(ValueError):
+                study(
+                    src,
+                    src / "out",
+                    self.cut + pd.Timedelta(days=3),
+                    mode="backfill",
+                    delay_minutes=5,
+                )
+
 
 class ComparisonTests(unittest.TestCase):
     def test_intersection_requires_all_predictions_and_final_labels(self):
@@ -164,6 +205,38 @@ class ComparisonTests(unittest.TestCase):
         self.assertAlmostEqual(stats["variants"]["A"]["mae"], 0.1)
         self.assertAlmostEqual(stats["variants"]["C"]["direction_accuracy"], 0.0)
         self.assertEqual(stats["variants"]["A"]["coverage"], 1.0)
+
+    def test_production_backfill_trains_on_deltas(self):
+        from research.overnight import DELTA_POLICY
+
+        with TemporaryDirectory() as folder:
+            src = Path(folder)
+            for name in ("calendar.csv", "coverage.csv", "bars.csv"):
+                (src / name).write_bytes((DATA / name).read_bytes())
+            ev = pd.read_csv(DATA / "events.csv")
+            ev = ev.assign(
+                timeline="backfill",
+                published_at=ev.available_at,
+                run_id="fixture",
+                classification="NEW",
+                delta_score=ev.factor_value,
+                delay_minutes=3,
+                score_policy=DELTA_POLICY,
+            )
+            ev.loc[ev.index[1::2], ["classification", "delta_score"]] = ["REPEAT", 0.0]
+            ev.to_csv(src / "events.csv", index=False)
+            result = study(
+                src, src / "out", pd.Timestamp("2026-12-15T23:00Z"), mode="backfill"
+            )
+            self.assertEqual(result["score_policy"], DELTA_POLICY)
+            self.assertGreater(result["test_rows"], 0)
+            self.assertFalse(pd.read_csv(src / "out/weights.csv").empty)
+            data = pd.read_csv(src / "out/event_timing.csv")
+            self.assertTrue(
+                data.loc[data.event_id.isin(ev.event_id.iloc[1::2]), "factor_value"]
+                .eq(0)
+                .all()
+            )
 
     def test_common_reopens_and_isolation(self):
         with TemporaryDirectory() as folder:

@@ -13,7 +13,9 @@ dc build api research qlib
 dc up -d --wait --wait-timeout 200 db
 dc exec -T db psql -X -v ON_ERROR_STOP=1 -U agent2 -d agent2 < db/schema.sql
 dc up -d --no-build --wait --wait-timeout 240 api
-dc exec -T api sh -c 'TEST_MARKET_DATABASE_URL="$DATABASE_URL" python -m unittest tests.test_observations.LiveDatabaseTests tests.test_market.MarketDatabaseTests tests.test_forecast.ForecastDatabaseTests tests.test_novelty_store.ReplayDatabaseTests -q'
+test "$(dc exec -T api python -m scripts.delta_setup prepare delta-ci)" = NO_BACKFILL_SCORES
+dc exec -T api python -m scripts.delta_setup live
+dc exec -T api sh -c 'TEST_MARKET_DATABASE_URL="$DATABASE_URL" python -m unittest tests.test_live_delta.LiveDeltaDatabaseTests tests.test_observations.LiveDatabaseTests tests.test_market.MarketDatabaseTests tests.test_forecast.ForecastDatabaseTests tests.test_novelty_store.ReplayDatabaseTests -q'
 curl -fsS http://127.0.0.1:8002/health
 curl -fsS http://127.0.0.1:8002/v1/factors/NVDA -o /dev/null
 docker run --rm --network none agent2-qlib:ec2 python -m research.run \

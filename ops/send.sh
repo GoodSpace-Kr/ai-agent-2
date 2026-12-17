@@ -35,6 +35,7 @@ if ! bash deploy.sh start > "$dest/start.log" 2>&1; then
   echo "Startup failed. Inspect $dest/start.log on EC2." >&2
   exit 1
 fi
+curl -fsS --max-time 10 http://127.0.0.1:8002/health | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("scorePolicy") != "delta-v1")'
 # The previous API can still be healthy if the new one was never started.
 active=$(sudo docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' agent2-ec2-api-1)
 test "$active" = "$PWD"
@@ -44,6 +45,7 @@ fi
 ln -s "$PWD" "$dest/next"
 mv -Tf "$dest/next" /home/ubuntu/agent2-current
 test /home/ubuntu/agent2-current -ef "$PWD"
+grep -Ex 'DELTA_MODEL=(READY|NO_BACKFILL_SCORES|NO_MINUTE_DATA|INSUFFICIENT_SAMPLES|SYNTHETIC_INPUT)' "$dest/start.log"
 echo "AGENT2_ACTIVE=$RELEASE_ID"
 REMOTE
 )
@@ -74,6 +76,7 @@ for i in $(seq 1 230); do
         echo "Missing active release confirmation for $id. Inspect $cid in AWS." >&2
         exit 1
       fi
+      grep -Ex 'DELTA_MODEL=(READY|NO_BACKFILL_SCORES|NO_MINUTE_DATA|INSUFFICIENT_SAMPLES|SYNTHETIC_INPUT)' <<< "$receipt"
       echo "Deployed $id"
       exit 0
       ;;

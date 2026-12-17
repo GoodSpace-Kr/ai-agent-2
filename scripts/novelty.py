@@ -1,4 +1,4 @@
-"""Build a separate, immutable replay from saved Agent 2 events, never score a live request."""
+"""Shared novelty ledger, classification and immutable historical replay."""
 
 import argparse
 import csv
@@ -153,7 +153,7 @@ WITH near AS (
         d.contract_ids && %(contracts)s::text[] AS same_id,
         d.subject=%(subject)s AND d.related=%(related)s::text[] AS same_parties,
         d.subject=%(subject)s OR d.subject=ANY(%(related)s::text[]) OR %(subject)s=ANY(d.related) AS same_actor,
-        (c.embedding <=> q.embedding) AS distance
+        (c.embedding <=> coalesce(%(vector)s::vector, q.embedding)) AS distance
  FROM agent2.novelty_decisions d
  LEFT JOIN agent2.document_chunks c ON c.doc_id='event:'||d.event_id AND c.model=%(model)s
  LEFT JOIN agent2.document_chunks q ON q.doc_id='event:'||%(event)s AND q.model=%(model)s
@@ -196,6 +196,7 @@ def candidates(conn, run, current):
         factor=current["factor_id"],
         event=current["event_id"],
         model=rag.MODEL,
+        vector=current.get("vector"),
         ready=current["ready_at"],
         contracts=sorted(novelty.contract_ids(current["facts"])),
         hash=digest(current["facts"]),
@@ -211,7 +212,7 @@ def candidates(conn, run, current):
     return rows
 
 
-def record(conn, run, row, decision, change):
+def record(conn, run, row, decision, change, *, decided_at=None):
     key = (run, *(row[k] for k in KEY))
     _, subject, related, _, _ = novelty.scope(row["facts"])
     if change["classification"] == "NEW":
@@ -223,8 +224,8 @@ def record(conn, run, row, decision, change):
         """
         INSERT INTO agent2.novelty_decisions
         (run_id,event_id,ticker,factor_id,group_id,batch_id,base_at,ready_at,facts_hash,
-         contract_ids,subject,related,classification,decision)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+         contract_ids,subject,related,classification,decision,decided_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s::timestamptz,clock_timestamp()))""",
         (
             *key,
             change["group_id"],
@@ -237,6 +238,7 @@ def record(conn, run, row, decision, change):
             list(related),
             change["classification"],
             Jsonb({**decision, **change}),
+            decided_at,
         ),
     )
     conn.execute(
@@ -307,6 +309,36 @@ def copy_prefix(conn, run, prefixes):
         )
 
 
+def decide_change(conn, run, r, held, use_llm, usage=None, peers=()):
+    current = {k: r[k] for k in (*KEY, "facts", "ready_at")}
+    current["raw_score"] = r["factor_value"]
+    current["vector"] = r.get("vector")
+    if tuple(r[k] for k in KEY) in held:
+        matches = []
+        result = dict(classification="UNRESOLVED", reason="동일 시각에 상충하는 사건")
+    else:
+        matches = candidates(conn, run, current)
+        # An in-article update supersedes the persisted head for later comparisons.
+        superseded = {m["group_id"] for m in peers if m["is_latest"]}
+        for match in matches:
+            if match["group_id"] in superseded:
+                match["is_latest"] = False
+        matches.extend(
+            m
+            for m in peers
+            if (m["ticker"], m["factor_id"]) == (r["ticker"], r["factor_id"])
+        )
+        result = novelty.classify(current, matches, use_llm=use_llm)
+    if usage is not None and "usage" in result:
+        usage["attempts"] += 1
+        usage.update(result["usage"])
+    result["candidates"] = [
+        dict(event_id=m["event_id"], similarity=m["similarity"]) for m in matches
+    ]
+    change = transition(current, matches, result)
+    return result, change
+
+
 def replay(conn, rows, mode, *, use_llm=False, delay=3, revision="1", usage=None):
     """Session lock covers the snapshot's decisions. Only short writes hold transactions."""
     config = dict(
@@ -352,24 +384,7 @@ def replay(conn, rows, mode, *, use_llm=False, delay=3, revision="1", usage=None
                 key = tuple(r[k] for k in KEY)
                 if key in done:
                     continue
-                current = {k: r[k] for k in (*KEY, "facts", "ready_at")}
-                current["raw_score"] = r["factor_value"]
-                if key in held:
-                    matches = []
-                    result = dict(
-                        classification="UNRESOLVED", reason="동일 시각에 상충하는 사건"
-                    )
-                else:
-                    matches = candidates(conn, run, current)
-                    result = novelty.classify(current, matches, use_llm=use_llm)
-                if usage is not None and "usage" in result:
-                    usage["attempts"] += 1
-                    usage.update(result["usage"])
-                result["candidates"] = [
-                    dict(event_id=m["event_id"], similarity=m["similarity"])
-                    for m in matches
-                ]
-                change = transition(current, matches, result)
+                result, change = decide_change(conn, run, r, held, use_llm, usage)
                 with conn.transaction():
                     record(conn, run, r, result, change)
         conn.execute(
@@ -383,6 +398,8 @@ def replay(conn, rows, mode, *, use_llm=False, delay=3, revision="1", usage=None
 
 
 def project(conn, run, rows):
+    from research.overnight import LIVE_RUN
+
     decisions = conn.execute(
         """
       SELECT d.event_id,d.ticker,d.factor_id,d.classification,f.delta_score,
@@ -390,8 +407,8 @@ def project(conn, run, rows):
       FROM agent2.novelty_decisions d JOIN agent2.factor_deltas f
         USING(run_id,event_id,ticker,factor_id)
       JOIN agent2.novelty_runs r USING(run_id)
-      WHERE d.run_id=%s AND r.completed_at IS NOT NULL""",
-        (run,),
+      WHERE d.run_id=%s AND (r.completed_at IS NOT NULL OR r.run_id=%s)""",
+        (run, LIVE_RUN),
     ).fetchall()
     lookup = {tuple(d[:3]): d[3:] for d in decisions}
     for row in rows:

@@ -32,11 +32,31 @@ case "${1:-help}" in
     dc up -d --wait --wait-timeout 240 db
     dc run --no-deps --rm api python -m scripts.index_db
     dc run --no-deps --rm api python -m scripts.seed
+    # Build versioned weights before switching the running API, when history exists.
+    stamp="delta-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    state=$(dc run -T --no-deps --rm api python -m scripts.delta_setup prepare "$stamp")
+    if [[ "$state" == TRAIN ]]; then
+      dc --profile batch build research
+      if dc --profile batch run -T --no-deps --rm research --mode backfill --market-db \
+        --input "data/backfill/$stamp" --out "results/backfill/$stamp"; then
+        state=$(dc run -T --no-deps --rm api python -m scripts.delta_setup publish "$stamp")
+      else
+        code=$?
+        if [[ "$code" != 3 ]]; then exit "$code"; fi
+        state=INSUFFICIENT_SAMPLES
+      fi
+    fi
+    case "$state" in
+      READY|NO_BACKFILL_SCORES|NO_MINUTE_DATA|INSUFFICIENT_SAMPLES|SYNTHETIC_INPUT) echo "DELTA_MODEL=$state" ;;
+      *) echo "Unexpected delta training status" >&2; exit 1 ;;
+    esac
+    dc run -T --no-deps --rm api python -m scripts.delta_setup live
     dc up -d --wait --wait-timeout 240 api
     curl -fsS http://127.0.0.1:8002/health; echo
     curl -fsS http://127.0.0.1:8002/v1/factors/NVDA -o /dev/null
     # The old API has stopped accepting requests. Finish its pending Live rows.
     dc exec -T api python -c 'from app.database import recover_live; print("Recovered Live batches", recover_live())'
+    dc exec -T api python -m scripts.delta_setup live
     # Retire only the two former services in this project. Leave volumes and batch jobs alone.
     for service in worker backend; do
       ids=$(sudo docker ps -aq --filter "label=com.docker.compose.project=agent2-ec2" \
@@ -90,12 +110,23 @@ case "${1:-help}" in
   backfill)
     shift
     dc --profile batch build research
+    delay=3
+    options=("$@")
+    for ((i=0; i<$#; i++)); do
+      case "${options[i]}" in
+        --delay-minutes) delay="${options[i+1]}" ;;
+        --delay-minutes=*) delay="${options[i]#*=}" ;;
+      esac
+    done
     if [[ "${1:-}" == "--news" ]]; then
       shift
       args=()
       if [[ "${1:-}" == "--raw" ]]; then args+=(--raw); shift; fi
       if [[ " $* " == *" --market-db "* ]]; then args+=(--market-db); fi
-      dc exec -T api python -m scripts.backfill data/backfill/news.jsonl "${args[@]}"
+      dc exec -T api python -m scripts.backfill data/backfill/news.jsonl --delay-minutes "$delay" "${args[@]}"
+    elif [[ "${1:-}" == "--db-news" ]]; then
+      shift
+      dc exec -T api python -m scripts.research_db export --mode backfill --delay-minutes "$delay"
     fi
     if [[ " $* " == *" --market-db "* ]]; then
       dc exec -T api python -m scripts.research_db market --mode backfill

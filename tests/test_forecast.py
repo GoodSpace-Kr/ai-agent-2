@@ -21,6 +21,15 @@ def article(now=NOW, value=0.8):
         synthetic=False,
         timeline="live",
         batchId="current",
+        factorDeltas=[
+            dict(
+                eventId="current:0",
+                ticker="NVDA",
+                factorId="F76",
+                classification="NEW",
+                deltaScore=value,
+            )
+        ],
         availableAt=now.isoformat(),
         scoredAt=now.isoformat(),
         events=[
@@ -130,12 +139,39 @@ class ForecastTests(TestCase):
                 old = (NOW - timedelta(hours=72)).isoformat()
                 future = (NOW + timedelta(seconds=1)).isoformat()
                 cur.fetchall.return_value = [
-                    ("NVDA", "old", old, old, "F76", "SCORED", "0.8"),
-                    ("NVDA", "late", old, future, "F76", "SCORED", "0.9"),
+                    ("NVDA", "old", old, old, "F76", "SCORED", "0.8", "NEW", 0.8, old),
+                    (
+                        "NVDA",
+                        "late",
+                        old,
+                        future,
+                        "F76",
+                        "SCORED",
+                        "0.9",
+                        "NEW",
+                        0.9,
+                        future,
+                    ),
                 ]
             return cur
 
         conn.execute.side_effect = execute
+        for label, delta in [
+            ("REPEAT", 0),
+            ("STALE", 0),
+            ("UPDATE", 0.2),
+            ("REVERSAL", -1.4),
+            ("UNRESOLVED", None),
+        ]:
+            current = article()
+            current["factorDeltas"][0].update(classification=label, deltaScore=delta)
+            with self.subTest(label=label):
+                obj = forecast(current)
+                self.assertEqual(obj["scorePolicy"], "delta-v1")
+                self.assertAlmostEqual(
+                    obj["predictions"][0]["expectedReturn"],
+                    0.001 + (0.4 + (delta or 0)) * 0.01,
+                )
         prediction = forecast(article())["predictions"][0]
         self.assertAlmostEqual(
             prediction["expectedReturn"], 0.001 + (0.8 + 0.8 / 2) * 0.01
@@ -150,6 +186,7 @@ class ForecastDatabaseTests(TestCase):
         with psycopg.connect(os.environ["TEST_MARKET_DATABASE_URL"]) as conn:
             for run, mode, synthetic, age in [
                 ("valid", "backfill", False, 4),
+                ("legacy", "backfill", False, 1),
                 ("experimental", "backfill", False, 1),
                 ("wrong", "live", False, 3),
                 ("demo", "backfill", True, 2),
@@ -159,6 +196,8 @@ class ForecastDatabaseTests(TestCase):
                 summary = dict(
                     mode=mode, synthetic=synthetic, asof=date.isoformat(), test_rows=1
                 )
+                if run != "legacy":
+                    summary["score_policy"] = "delta-v1"
                 if run == "experimental":
                     summary["novelty_variant"] = "B"
                 conn.execute(
@@ -205,6 +244,24 @@ class ForecastDatabaseTests(TestCase):
                     "INSERT INTO agent2.articles(batch_id,original,result,stored_at) VALUES (%s,'{}',%s,%s)",
                     (batch, Jsonb(news), NOW - timedelta(hours=72)),
                 )
+            from app.live_delta import save_changes
+            from tests.test_novelty import event
+            from scripts.novelty import transition
+
+            old = (NOW - timedelta(hours=72)).isoformat()
+            row = dict(
+                event(eid="old:0"),
+                batch_id="old",
+                ready_at=old,
+                base_at=old,
+                factor_value=0.8,
+            )
+            conn.execute(
+                "INSERT INTO agent2.events VALUES ('old:0','purchase_change',%s,'{}')",
+                (old,),
+            )
+            decision = dict(classification="NEW", state_score=0.8)
+            save_changes(conn, [(row, decision, transition(row, [], decision))], old)
             # Exercise the same SELECTs inside the fixture's uncommitted transaction.
             with patch.object(database, "connection") as connection:
                 session = connection.return_value.__enter__.return_value

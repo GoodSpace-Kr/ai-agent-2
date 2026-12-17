@@ -1,6 +1,6 @@
 # Agent 2 백엔드 연동 가이드
 
-**API v1.2.0** · 2026-12-17 · 기사 입력 규격 `extract-v1`
+**API v1.3.0** · 2026-12-17 · 기사 입력 규격 `extract-v1`
 
 [OpenAPI 3.1 명세](openapi.json) · [로컬 Swagger UI](http://127.0.0.1:8002/docs) · [실행 중인 서버의 원본 스키마](http://127.0.0.1:8002/openapi.json)
 
@@ -377,7 +377,20 @@ done
       ]
     }
   ],
+  "factorDeltas": [
+    {
+      "eventId": "example-event",
+      "ticker": "NVDA",
+      "factorId": "F61",
+      "classification": "UPDATE",
+      "previousEventId": "example-previous",
+      "previousState": 0.2,
+      "stateScore": 0.4,
+      "deltaScore": 0.2
+    }
+  ],
   "returnForecast": {
+    "scorePolicy": "delta-v1",
     "target": "BOATS_15M",
     "asOf": "2026-12-15T22:01:12+00:00",
     "provisional": true,
@@ -428,6 +441,23 @@ done
 
 **저장 권장 방식** · 팀 백엔드가 응답을 자체 보관한다면 배치는 batchId, 행은 (batchId, eventId, ticker, factor_id) 조합으로 중복을 방지한다. 원본 전체를 함께 보관하면 스키마 변경과 근거 추적에 유용하다. 날짜별 집계 시 기사 주체와 팩터 대상 종목을 혼동하지 않는다.
 
+### Live 정성 팩터 변경분
+
+요청 형식은 그대로다. 실제 Live 기사의 `SCORED` 매핑은 `eventId`, `ticker`, `factorId`로 `factorDeltas[]`와 연결한다. 개별 기사의 `mappings[].value`는 보존한다. 모델에는 같은 사건의 새 상태 점수(`stateScore`)에서 직전 상태 점수(`previousState`)를 뺀 `deltaScore`만 더한다. `previousEventId`는 직전 확정 사건을 가리킨다.
+
+| 같은 계약에 대한 보도 | classification | stateScore | deltaScore |
+|---|---|---:|---:|
+| 처음 10만 개 발주 | NEW | 0.60 | +0.60 |
+| 다른 매체가 같은 내용 보도 | REPEAT | 0.60 | 0 |
+| 총 30만 개로 정정 | UPDATE | 0.80 | +0.20 |
+| 예전 10만 개 기사 재인용 | STALE | 0.80 | 0 |
+| 전량 취소 | REVERSAL | 0 | −0.80 |
+| 사실관계 미확인 | UNRESOLVED | null | null |
+
+점수는 예시다. 변경분 범위는 −2~2이며 보류 건은 합산하지 않는다. 19개 정성 팩터에 적용한다. 별도 기사는 F63 기사 수 집계 대상에 남는다. 같은 요청을 재전송하면 최초 저장 응답이 반환되므로 이전 버전의 응답에는 변경분이 없을 수 있다.
+
+Backfill은 저장한 기사를 내보낼 때 시간순으로 별도 판정한다. 두 모드 모두 명확한 일치에는 비교 모델을 호출하지 않으며 애매한 경우 추가 OpenAI 비용이 발생할 수 있다. `GET /health`의 `scorePolicy`로 서버 정책을 확인할 수 있다.
+
 ### Live 예상 수익률
 
 | 확인할 값 | 기사 분석 응답 | 최신 연구 조회 |
@@ -442,7 +472,20 @@ done
 
 ```json
 {
+  "factorDeltas": [
+    {
+      "eventId": "example-event",
+      "ticker": "NVDA",
+      "factorId": "F61",
+      "classification": "UPDATE",
+      "previousEventId": "example-previous",
+      "previousState": 0.2,
+      "stateScore": 0.4,
+      "deltaScore": 0.2
+    }
+  ],
   "returnForecast": {
+    "scorePolicy": "delta-v1",
     "target": "BOATS_15M",
     "provisional": true,
     "asOf": "2026-12-20T23:00:00+00:00",
@@ -466,8 +509,8 @@ done
 
 - `expectedReturn`은 주말·휴장 이후 첫 야간 거래의 첫 시가부터 15번째 1분봉 종가까지의 누적 수익률이다. 0.012는 +1.2%다. 예측 마감은 거래 재개 5분 전이다. 분석이 마감 시각과 정확히 일치하면 해당 재개일을 사용하고, 마감을 넘기면 다음 재개일로 넘어간다.
 - `asOf`(분석 완료 시각)까지 확인된 Live 기사와 이번 기사, 공통 DB의 최신 일봉·재무제표와 직전 재개일 분봉을 사용한다. 기사에 매핑된 종목별 잠정치이며, 개별 기사만의 효과나 확정 수익률을 뜻하지 않는다. 새 기사 없이 시간이 지나도 자동 갱신되지 않는다.
-- 실데이터 Backfill 중 평가 표본이 있는 실행에서 가장 최근 날짜의 Ridge 가중치 한 세트를 가져온다. 같은 날짜면 나중에 저장한 실행을 쓴다. `runId`와 `weightsDate`로 확인할 수 있다. 모델 성능 기준을 통과했다는 의미는 아니다.
-- Live 전용 가산점은 없다. 의미 기반 뉴스 점수는 Live의 경우 `availableAt`, Backfill은 `publishedAt`부터 예측 마감까지 72시간마다 절반으로 감소한다. 학습된 팩터별 계수는 별도로 적용한다.
+- 동일한 `delta-v1` 정책으로 학습한 실데이터 Backfill 중 평가 표본이 있는 실행에서 가장 최근 날짜의 Ridge 가중치 한 세트를 가져온다. 같은 날짜면 나중에 저장한 실행을 쓴다. `runId`와 `weightsDate`로 확인할 수 있다. 모델 성능 기준을 통과했다는 의미는 아니다.
+- Live 전용 가산점은 없다. 개별 변경분은 Live의 경우 `availableAt`, Backfill은 `publishedAt`부터 예측 마감까지 72시간마다 절반으로 감소한다. 학습된 팩터별 계수는 별도로 적용한다.
 - 개별 기사 응답은 뉴스 수집 완료를 가정하지 않는다. 관측되지 않은 입력은 학습 시 중앙값으로 대체하고 `imputedFactors`에 표시한다. 일괄 연구의 `coverage.csv` 규칙은 그대로 유지한다.
 - `persist=true`인 Live 요청은 예측도 기사와 함께 저장한다. 같은 본문을 재전송하면 최초 응답을 반환한다. 이전 저장분에는 이 필드가 없을 수 있다. Backfill 응답에서는 생략한다.
 
@@ -481,7 +524,7 @@ HTTP 200이어도 예측값이 없을 수 있다. 먼저 `returnForecast.reason`
 | 전체 | `NOT_REAL_NEWS` | 매핑은 있지만 합성 기사이거나 규칙 모드다. |
 | 전체 | `NOT_AVAILABLE_YET` | 입력의 `availableAt`이 `scoredAt`보다 늦다. 미래 시각으로 저장을 요청하면 분석 전에 422가 발생한다. |
 | 전체 | `NO_UPCOMING_SESSION` | 조회 기간에 마감 전인 재개 세션이 없다. |
-| 전체 | `NO_BACKFILL_WEIGHTS` | 조건을 충족하는 Backfill Ridge 가중치가 없다. |
+| 전체 | `NO_BACKFILL_WEIGHTS` | 변경분으로 학습한 유효한 Backfill Ridge 가중치가 없다. 원점수 모델은 사용하지 않는다. |
 | 전체 | `FORECAST_UNAVAILABLE` | 예측에 필요한 자료를 읽거나 계산하는 과정에서 오류가 발생했다. |
 | 종목 | `NO_INPUTS` | 해당 종목의 모델 입력이 전부 결측이다. |
 
@@ -609,7 +652,7 @@ Event는 `published_at ≤ available_at ≤ as_of`를 만족해야 한다. 시�
 curl -fsS "$BASE/v1/factors/NVDA"
 ```
 
-대문자 종목 코드를 사용한다. 응답은 `available_at` 내림차순 최대 500행이며 관측값이 없으면 빈 배열이다. 각 행에는 `batch_id`, `event_id`, `ticker`, `factor_id`, `available_at`, `factor_value`, `state`, `evidence`가 있다. evidence는 근거 ID 배열을 JSON 문자열로 저장한 값이다. REVIEW 행의 factor_value는 null이다. 최근 결과와 대조할 때 batch_id로 해당 배치를 구분한다.
+대문자 종목 코드를 사용한다. 응답은 `available_at` 내림차순 최대 500행이며 관측값이 없으면 빈 배열이다. 각 행에는 `batch_id`, `event_id`, `ticker`, `factor_id`, `available_at`, `factor_value`, `state`, `evidence`가 있다. evidence는 근거 ID 배열을 JSON 문자열로 저장한 값이다. REVIEW 행의 factor_value는 null이다. 정성 점수의 판정 결과는 `classification`, 확정 상태는 `state_score`, 누적할 변화량은 `delta_score`에서 확인한다. 최근 결과와 대조할 때 batch_id로 해당 배치를 구분한다.
 
 FastAPI가 PostgreSQL의 기사, 사건, 임베딩, `factor_api.batches` 및 `factor_api.observations`를 함께 저장한다. 일부 저장에 실패하면 전체를 롤백한다. Live 연구는 관측값과 기사를 조인한다. Backfill은 `agent2.articles`의 분석 결과에서 직접 읽는다.
 
@@ -617,7 +660,7 @@ FastAPI가 PostgreSQL의 기사, 사건, 임베딩, `factor_api.batches` 및 `fa
 
 | 모드 | 뉴스가 연구에 반영되는 시점 | 결과 위치 |
 |---|---|---|
-| Live | `availableAt`과 `scoredAt` 중 늦은 시각 | `results/live/` |
+| Live | `availableAt`, `scoredAt`, 변경분 판정 완료 중 가장 늦은 시각 | `results/live/` |
 | Backfill | `publishedAt`에 연구 지연 시간(기본 3분)을 더한 시각 | `results/backfill/` |
 
 연구 기본값인 `--features all`은 F01~F80을 후보로 사용한다. 직전 재개일의 5분·10분·15분 수익률도 입력 후보에 추가한다. 학습에 실제로 포함된 팩터는 실행별로 달라질 수 있다.

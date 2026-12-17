@@ -3,12 +3,13 @@ from typing import Literal
 from threading import Lock
 from fastapi import FastAPI, HTTPException
 from app.catalog import FACTORS, SYMBOLS
+from research.overnight import DELTA_POLICY
 from app import database, rag, market
 from app.mapping import map_event
 from app.schemas import Event, Result, NewsResponse, Symbol, Observation
 from app.extract import Article, process, MODEL
 
-app = FastAPI(title="AI Agent 2 · 뉴스, 주가, 재무제표", version="1.2.0")
+app = FastAPI(title="AI Agent 2 · 뉴스, 주가, 재무제표", version="1.3.0")
 app.include_router(market.router)
 MODE = os.getenv("AGENT_MODE", "rag")
 _locks = [Lock() for _ in range(64)]
@@ -17,6 +18,7 @@ _locks = [Lock() for _ in range(64)]
 @app.get("/health")
 def health():
     return {
+        "scorePolicy": DELTA_POLICY,
         "mode": MODE,
         "symbols": sorted(SYMBOLS),
         "factor_count": len(FACTORS),
@@ -57,6 +59,7 @@ def news(
 ):
     """기본값은 미리보기입니다. 저장은 persist=true로 요청합니다. Backfill에는 publishedAt이 필수이며 Live 기사와 팩터 관측값은 한 트랜잭션에서 저장합니다.
 
+    Live 정성 점수의 변경분은 factorDeltas에 담고 mappings.value에는 원점수를 보존합니다.
     Live의 returnForecast.predictions는 다음 야간 거래 재개 후 15분간의 종목별 예상 수익률입니다.
     expectedReturn은 소수 단위(0.012 = +1.2%)이며 계산할 수 없으면 null과 사유를 반환합니다.
     """

@@ -21,6 +21,9 @@ def run():
     index_db.main()
     seed.main()
     print("기존 Live 배치 복구", database.recover_live())
+    from app.live_delta import bootstrap
+
+    print("기존 Live 변경분 판정", bootstrap())
     if not args.skip_demo:
         article = Article.model_validate_json(
             (DATA / "samples/extract-v1.json").read_text()

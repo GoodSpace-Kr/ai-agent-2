@@ -29,6 +29,8 @@ FIN_FIELDS = {
 }
 TARGET = [f"r{i:02d}" for i in range(1, 16)]
 HALVES = (24, 72, 120)
+DELTA_POLICY = "delta-v1"
+LIVE_RUN = "live-" + DELTA_POLICY
 WINDOW = 60
 ET = "America/New_York"
 HOLIDAYS = {
@@ -264,11 +266,40 @@ def score_history(events, mode="live", delay_minutes=3):
     return ev.sort_values(["ready_at", "event_id"])
 
 
+def apply_deltas(ev, mode):
+    """Substitute signed, verified state changes only after validating raw scores."""
+    ev = ev.copy()
+    mask = ev.state.eq("SCORED")
+    if not mask.any():
+        return ev
+    selected = ev.loc[mask]
+    delta = pd.to_numeric(selected.delta_score, errors="raise")
+    label = selected.classification
+    valid = (
+        (label.eq("NEW") & delta.eq(selected.factor_value))
+        | (label.isin(["UPDATE", "REVERSAL"]) & delta.between(-2, 2))
+        | (label.isin(["REPEAT", "STALE"]) & delta.eq(0))
+        | (label.eq("UNRESOLVED") & delta.isna())
+    )
+    if not valid.all():
+        raise ValueError("Missing or invalid production delta")
+    if mode == "live":
+        decided = aware(selected.novelty_ready_at)
+        ev.loc[mask, "ready_at"] = pd.concat([selected.ready_at, decided], axis=1).max(
+            axis=1
+        )
+    ev["raw_score"] = ev.factor_value
+    ev["factor_value"] = ev.factor_value.astype(float)
+    ev.loc[mask, "factor_value"] = delta
+    ev.loc[mask & ev.classification.eq("UNRESOLVED"), "state"] = "UNRESOLVED"
+    return ev.sort_values(["ready_at", "event_id"])
+
+
 def news_rows(cal, sym, selected, cover, mode, *, observed_only=False):
     """Consume each event once, carrying decayed sums across uncovered days."""
     history = iter(selected.itertuples())
     event = next(history, None)
-    latest, totals = {}, {}
+    latest, totals, unresolved = {}, {}, set()
     previous = None
     halves = np.array(HALVES)
     for day in cal.itertuples():
@@ -285,6 +316,11 @@ def news_rows(cal, sym, selected, cover, mode, *, observed_only=False):
             fid = event.factor_id
             if event.ready_at > start:
                 ids.add(event.event_id)
+            if event.state == "UNRESOLVED":
+                # Preserve previously confirmed state. An unknown first event is not neutral.
+                unresolved.add(fid)
+                event = next(history, None)
+                continue
             # Late live scores do not supersede a more recent article.
             key = (base, event.ready_at, event.event_id)
             if fid not in latest or key > latest[fid][0]:
@@ -312,7 +348,7 @@ def news_rows(cal, sym, selected, cover, mode, *, observed_only=False):
         # factors missing rather than assuming that no news means a zero score.
         if complete or observed_only:
             for fid in SEM:
-                if observed_only and fid not in totals:
+                if (observed_only or fid in unresolved) and fid not in totals:
                     continue
                 if fid in latest and latest[fid][1].state == "REVIEW":
                     continue

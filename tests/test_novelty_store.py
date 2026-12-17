@@ -199,4 +199,25 @@ class ReplayDatabaseTests(TestCase):
                 ).fetchone()[0],
                 1,
             )
+            from io import BytesIO
+            import pandas as pd
+            from scripts.research_db import write_events
+            from research.overnight import score_history, apply_deltas, DELTA_POLICY
+
+            out = BytesIO()
+            with patch("scripts.novelty.novelty.classify", side_effect=judge) as model:
+                write_events(conn, out, "backfill", delay=5)
+                self.assertTrue(all(c.kwargs["use_llm"] for c in model.call_args_list))
+                self.assertEqual(model.call_count, 4)
+                write_events(conn, BytesIO(), "backfill", delay=5)
+                self.assertEqual(model.call_count, 4)
+            out.seek(0)
+            exported = pd.read_csv(out)
+            self.assertTrue(exported.score_policy.eq(DELTA_POLICY).all())
+            self.assertTrue(exported.delay_minutes.eq(5).all())
+            values = apply_deltas(score_history(exported, "backfill", 5), "backfill")
+            self.assertEqual(
+                values[values.factor_id == "F76"].factor_value.tolist(),
+                [0.6, 0, 0.2, 0],
+            )
             conn.rollback()

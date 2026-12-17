@@ -16,8 +16,10 @@ while (( $# )); do
     --mode) mode=$2; shift ;;
     --mode=*) mode=${1#*=} ;;
     --demo) demo=1 ;;
+    --delay-minutes) args+=("$1" "$2"); raw+=("$1" "$2"); shift ;;
+    --delay-minutes=*) args+=("$1"); raw+=("$1") ;;
     --news) news=$2; shift; store=1 ;;
-    --raw) raw=(--raw) ;;
+    --raw) raw+=(--raw) ;;
     --store) store=1 ;;
     --market-db) market_db=1 ;;
     --docker-qlib) use_docker=1 ;;

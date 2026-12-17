@@ -105,7 +105,7 @@ scp -i "$HOME/Downloads/agent2.pem" ubuntu@EC2_PUBLIC_IP:~/agent2-ec2/runtime/re
 
 ## 과거 뉴스 Backfill
 
-`bash deploy.sh start`로 새 버전의 API와 워커를 띄운 뒤 `runtime/backfill/`에 뉴스와 선택 입력인 `bars.csv`, `coverage.csv`, `financials.csv` 등을 둔다. [입력 형식과 시간 기준](OVERNIGHT.md#backfill과-live)을 확인한다. 아래 명령 중 하나를 사용한다.
+`bash deploy.sh start`로 새 버전의 API를 띄운 뒤 `runtime/backfill/`에 뉴스와 선택 입력인 `bars.csv`, `coverage.csv`, `financials.csv` 등을 둔다. [입력 형식과 시간 기준](OVERNIGHT.md#backfill과-live)을 확인한다. 아래 명령 중 하나를 사용한다.
 
 - `bash deploy.sh backfill --news`는 `news.jsonl`의 extract-v1 기사를 시간순으로 분석한다. 원문이라면 `--news --raw`를 사용하고 Agent 1 연결을 준비한다. 두 경우 모두 OpenAI 비용이 발생할 수 있다.
 - `bash deploy.sh backfill --delay-minutes 3`은 준비된 `events.csv`로 재실행한다.
@@ -114,7 +114,9 @@ scp -i "$HOME/Downloads/agent2.pem" ubuntu@EC2_PUBLIC_IP:~/agent2-ec2/runtime/re
 
 ## 주가와 재무제표 API
 
-[수신 명세](docs/API.md)에 따라 JSON으로 적재한 뒤 `bash deploy.sh research --market-db` 또는 `bash deploy.sh backfill --market-db`로 연구한다. 두 경우 모두 같은 주가·재무 테이블을 읽는다. 기존 입력 CSV는 보존한다. Backfill 뉴스는 기존 절차로 준비한다.
+[수신 명세](docs/API.md)에 따라 JSON으로 적재한 뒤 `bash deploy.sh research --market-db` 또는 `bash deploy.sh backfill --market-db`로 연구한다. 두 경우 모두 같은 주가·재무 테이블을 읽는다. 기존 입력 CSV는 보존한다. 저장된 Backfill 기사에서 변경분을 다시 내보내 학습하려면 `bash deploy.sh backfill --db-news --market-db`를 실행한다. 원점수만 든 수동 CSV의 연구 결과는 Live에서 선택되지 않는다.
+
+최초 전환 시 `start`는 기존 Live 원본을 유지하고 누락된 판정을 채운다. 사용 가능한 변경분 모델이 없고 DB에 Backfill 정성 점수와 분봉이 있다면 별도 `delta-*` 폴더에서 학습을 시도한다. 두 모드 모두 모호한 후보를 비교할 때 OpenAI 비용이 발생할 수 있다. `DELTA_MODEL=READY`가 되기 전까지는 Live 응답에서 변경분을 확인할 수 있으나 수익률은 `NO_BACKFILL_WEIGHTS`로 비워 둔다. 데이터가 나중에 채워지면 위의 DB 학습 명령을 실행한다.
 
 ## 팀원에게 명세와 예시만 공유하기
 

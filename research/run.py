@@ -5,6 +5,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from research.overnight import (
+    DELTA_POLICY,
+    apply_deltas,
     calendar,
     frame,
     paths,
@@ -18,6 +20,10 @@ from research.overnight import (
 )
 from research.study import evaluate, DEFAULT
 from research.report import render
+
+
+class InsufficientHistory(ValueError):
+    """The selected tickers and dates cannot yet form a reopening sample."""
 
 
 def prepare_panel(src, asof, ev, mode, delay_minutes, market_db):
@@ -43,7 +49,7 @@ def prepare_panel(src, asof, ev, mode, delay_minutes, market_db):
     if mode == "backfill":
         first = min(first, ev.published_at.min())
         if bars is not None and tickers.isdisjoint(ev.ticker):
-            raise ValueError("No matching ticker between bars.csv and events.csv")
+            raise InsufficientHistory("No matching ticker between bars.csv and events.csv")
         tickers.update(ev.ticker)
     start = (first.tz_convert(ET) - pd.Timedelta(days=100)).date()
     if mode == "live" and start.year == 2025 and first.year == 2026:
@@ -53,7 +59,7 @@ def prepare_panel(src, asof, ev, mode, delay_minutes, market_db):
     cal = calendar(start, (asof.tz_convert(ET) + pd.Timedelta(days=1)).date(), schedule)
     cal = cal[cal.cutoff_at <= asof].copy()
     if cal.empty:
-        raise ValueError("No signal cutoff reached")
+        raise InsufficientHistory("No signal cutoff reached")
     symbols = sorted(tickers)
     px = market_frame("prices")
     fin = market_frame("financials")
@@ -65,7 +71,7 @@ def prepare_panel(src, asof, ev, mode, delay_minutes, market_db):
         panel = panel[panel.trade_date >= start_date]
         cal = cal[cal.trade_date >= start_date]
         if cal.empty:
-            raise ValueError("No trading dates in the requested backfill period")
+            raise InsufficientHistory("No trading dates in the requested backfill period")
     demo = (src / "SYNTHETIC").is_file() or any(
         sym.startswith("SIM") and sym[3:].isdigit() for sym in symbols
     )
@@ -78,10 +84,14 @@ def prepare_panel(src, asof, ev, mode, delay_minutes, market_db):
         synthetic=demo,
         mode=mode,
         delay_minutes=delay_minutes if mode == "backfill" else None,
-        coverage="explicit"
-        if coverage is not None
-        else (
-            "assumed_from_first_ready_per_ticker" if mode == "backfill" else "unknown"
+        coverage=(
+            "explicit"
+            if coverage is not None
+            else (
+                "assumed_from_first_ready_per_ticker"
+                if mode == "backfill"
+                else "unknown"
+            )
         ),
         asof=asof.isoformat(),
         factors_only=bars is None,
@@ -103,10 +113,10 @@ def training_samples(cal, panel, bars, asof):
     versions = {}
     target = paths(cal, bars, sorted(bars.ticker.unique()), asof, versions)
     if not len(target):
-        raise ValueError("No weekend or holiday reopening on calendar")
+        raise InsufficientHistory("No weekend or holiday reopening on calendar")
     samples = panel.merge(target, on=["session", "ticker"], validate="1:1")
     if not (samples.bars_seen > 0).any():
-        raise ValueError(
+        raise InsufficientHistory(
             "No overlapping bars. Verify venue, calendar and timestamp offsets."
         )
     # Lag variables use only the preceding reopening, never today's bars.
@@ -143,9 +153,23 @@ def study(
     if mode == "backfill" and out.resolve().name == "live":
         raise ValueError("Use a separate backfill output directory")
     ev = score_history(frame(src, "events"), mode, delay_minutes)
+    policy = None
+    if ev is not None and not ev.empty and "score_policy" in ev:
+        if (
+            not ev.score_policy.eq(DELTA_POLICY).all()
+            or ev.run_id.isna().any()
+            or ev.run_id.nunique() != 1
+        ):
+            raise ValueError("Expected one consistent production delta run")
+        if mode == "backfill" and not ev.delay_minutes.eq(delay_minutes).all():
+            raise ValueError("Re-export Backfill for the specified delay")
+        ev = apply_deltas(ev, mode)
+        policy = DELTA_POLICY
     cal, panel, bars, summary = prepare_panel(
         src, asof, ev, mode, delay_minutes, market_db
     )
+    if policy:
+        summary.update(score_policy=policy, decision_run=str(ev.run_id.iloc[0]))
     demo = summary["synthetic"]
     out.mkdir(exist_ok=True, parents=True)
     if bars is None:
@@ -224,6 +248,7 @@ def study(
         json.dumps(
             dict(
                 synthetic=demo,
+                score_policy=policy,
                 mode=mode,
                 delay_minutes=summary["delay_minutes"],
                 as_of=asof.isoformat(),
@@ -277,4 +302,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except InsufficientHistory as exc:
+        print(str(exc))
+        raise SystemExit(3) from exc

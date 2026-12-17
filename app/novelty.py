@@ -1,4 +1,4 @@
-"""Research-only comparison of extract-v1 facts for one ticker/factor."""
+"""Shared Live and Backfill comparison of extract-v1 facts for one ticker/factor."""
 
 import json
 import re

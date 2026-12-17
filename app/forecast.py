@@ -9,6 +9,9 @@ from app import database
 from app.catalog import ROOT
 from research.factors import factors
 from research.overnight import (
+    DELTA_POLICY,
+    LIVE_RUN,
+    apply_deltas,
     ET,
     FIN_FIELDS,
     calendar,
@@ -22,12 +25,13 @@ from research.overnight import (
 logger = logging.getLogger(__name__)
 
 # Use one complete Ridge fold. Never mix dates, runs, synthetic or Live weights.
-WEIGHTS = """
+WEIGHTS = f"""
 WITH chosen AS (
     SELECT w.run_id, w.trade_date
     FROM agent2.factor_weights w JOIN agent2.research_runs r USING (run_id)
     WHERE w.model='ridge' AND w.trade_date <= %s
       AND r.summary->>'mode'='backfill' AND r.summary->>'synthetic'='false'
+      AND r.summary->>'score_policy'='{DELTA_POLICY}'
       AND NOT (r.summary ? 'novelty_variant')
       AND (r.summary->>'test_rows')::int > 0
       AND (r.summary->>'asof')::timestamptz <= %s AND r.recorded_at <= %s
@@ -39,13 +43,18 @@ WHERE w.model='ridge' ORDER BY w.factor_id
 """
 
 # Read committed scores directly from the original Live results.
-HISTORY = """
+HISTORY = f"""
 SELECT m->>'ticker', e->>'eventId', a.result->>'availableAt',
-       coalesce(a.result->>'scoredAt', to_jsonb(a.stored_at) #>> '{}'),
-       m->>'factor_id', m->>'status', m->>'value'
+       coalesce(a.result->>'scoredAt', to_jsonb(a.stored_at) #>> '{{}}'),
+       m->>'factor_id', m->>'status', m->>'value',
+       d.classification, f.delta_score, to_jsonb(d.decided_at) #>> '{{}}'
 FROM agent2.articles a
 CROSS JOIN LATERAL jsonb_array_elements(a.result->'events') e
 CROSS JOIN LATERAL jsonb_array_elements(e->'mappings') m
+LEFT JOIN agent2.novelty_decisions d ON d.run_id='{LIVE_RUN}'
+   AND d.event_id=e->>'eventId' AND d.ticker=m->>'ticker' AND d.factor_id=m->>'factor_id'
+LEFT JOIN agent2.factor_deltas f ON (f.run_id,f.event_id,f.ticker,f.factor_id)
+    = (d.run_id,d.event_id,d.ticker,d.factor_id)
 WHERE coalesce(a.result->>'timeline','live')='live'
   AND a.result->>'synthetic'='false' AND a.batch_id <> %s
   AND a.stored_at <= %s AND m->>'ticker'=ANY(%s)
@@ -54,6 +63,13 @@ WHERE coalesce(a.result->>'timeline','live')='live'
 
 def live_scores(conn, article, tickers, now):
     rows = conn.execute(HISTORY, (article["batchId"], now, tickers)).fetchall()
+    changes = {
+        (d["eventId"], d["ticker"], d["factorId"]): (
+            d["classification"],
+            d["deltaScore"],
+        )
+        for d in article.get("factorDeltas", [])
+    }
     rows.extend(
         (
             m["ticker"],
@@ -63,6 +79,8 @@ def live_scores(conn, article, tickers, now):
             m["factor_id"],
             m["status"],
             m["value"],
+            *changes.get((e["eventId"], m["ticker"], m["factor_id"]), (None, None)),
+            article["scoredAt"],
         )
         for e in article["events"]
         for m in e["mappings"]
@@ -78,9 +96,13 @@ def live_scores(conn, article, tickers, now):
                 "factor_id",
                 "state",
                 "factor_value",
+                "classification",
+                "delta_score",
+                "novelty_ready_at",
             ],
         )
     )
+    scores = apply_deltas(scores[scores.ready_at <= now], "live")
     return scores[scores.ready_at <= now]
 
 
@@ -168,7 +190,12 @@ def predict(weights, values):
 
 def forecast(article):
     tickers = sorted({m["ticker"] for e in article["events"] for m in e["mappings"]})
-    response = dict(target="BOATS_15M", asOf=article["scoredAt"], provisional=True)
+    response = dict(
+        scorePolicy=DELTA_POLICY,
+        target="BOATS_15M",
+        asOf=article["scoredAt"],
+        provisional=True,
+    )
 
     def unavailable(reason):
         return dict(

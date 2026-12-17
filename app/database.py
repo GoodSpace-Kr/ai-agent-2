@@ -172,7 +172,7 @@ def get_article(article, timeline="live"):
     return row[1] if row else None
 
 
-def commit_article(article, result, pending):
+def commit_article(article, result, pending, *, changes=()):
     from psycopg.types.json import Jsonb
 
     with connection() as conn:
@@ -203,6 +203,10 @@ def commit_article(article, result, pending):
             )
         if result["timeline"] == "live":
             store_observations(conn, result)
+            if changes:
+                from app.live_delta import save_changes
+
+                save_changes(conn, changes, result["scoredAt"])
     return result
 
 
@@ -296,13 +300,18 @@ def recover_live():
 
 def observations(ticker):
     from psycopg.rows import dict_row
+    from research.overnight import LIVE_RUN
 
     with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
-            """SELECT batch_id,event_id,ticker,factor_id,available_at,factor_value,state,evidence
-               FROM factor_api.observations WHERE ticker=%s
-               ORDER BY available_at DESC, batch_id, event_id, factor_id LIMIT 500""",
-            (ticker,),
+            """SELECT o.*, d.classification, f.delta_score, f.state_score
+               FROM factor_api.observations o
+               LEFT JOIN agent2.novelty_decisions d ON d.run_id=%s AND
+                 (d.event_id,d.ticker,d.factor_id)=(o.event_id,o.ticker,o.factor_id)
+               LEFT JOIN agent2.factor_deltas f ON (f.run_id,f.event_id,f.ticker,f.factor_id)=(d.run_id,d.event_id,d.ticker,d.factor_id)
+               WHERE o.ticker=%s
+               ORDER BY o.available_at DESC, o.batch_id, o.event_id, o.factor_id LIMIT 500""",
+            (LIVE_RUN, ticker),
         ).fetchall()
 
 

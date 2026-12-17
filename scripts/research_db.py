@@ -1,6 +1,7 @@
 """CSV exchange between the Agent 2 database and the isolated research process."""
 
-import argparse, csv, hashlib, json, math, os
+import argparse, csv, hashlib, json, math, os, io
+from research.overnight import DELTA_POLICY, LIVE_RUN
 from datetime import datetime
 from psycopg.types.json import Jsonb
 from app.database import connection
@@ -57,18 +58,37 @@ BACKFILL_SQL = """
 """
 
 
-def write_events(conn, out, mode="live"):
-    query = {"live": LIVE_SQL, "backfill": BACKFILL_SQL}[mode]
-    with conn.cursor().copy(f"COPY ({query}) TO STDOUT WITH CSV HEADER") as stream:
-        for chunk in stream:
-            out.write(chunk)
+def write_events(conn, out, mode="live", delay=3):
+    """DB exports carry the raw mapping plus a separate, versioned model input."""
+    from scripts.novelty import FIELDS, snapshot, replay, project
+
+    rows = snapshot(conn, mode, delay)
+    run = LIVE_RUN
+    if mode == "backfill" and rows:
+        run = replay(conn, rows, mode, use_llm=True, delay=delay, revision=DELTA_POLICY)
+    text = io.StringIO()
+    writer = csv.DictWriter(text, fieldnames=(*FIELDS, "score_policy", "delay_minutes"))
+    writer.writeheader()
+    for row in project(conn, run, rows):
+        writer.writerow(
+            dict(
+                row,
+                score_policy=DELTA_POLICY,
+                delay_minutes=delay if mode == "backfill" else None,
+            )
+        )
+        if text.tell() >= 65536:
+            out.write(text.getvalue().encode())
+            text.seek(0)
+            text.truncate()
+    out.write(text.getvalue().encode())
 
 
-def export(conn, src, mode="live"):
+def export(conn, src, mode="live", delay=3):
     src.mkdir(exist_ok=True, parents=True)
     tmp = src / "events.csv.staging"
     with tmp.open("wb") as out:
-        write_events(conn, out, mode)
+        write_events(conn, out, mode, delay)
     if (src / "events.csv").exists() and (
         src / "events.csv"
     ).read_bytes() != tmp.read_bytes():
@@ -173,9 +193,11 @@ def store(conn, src, mode="live"):
             ),
         )
         if mode == "backfill":
-            with cur.copy("""COPY agent2.research_events
+            with cur.copy(
+                """COPY agent2.research_events
                     (run_id,ticker,event_id,factor_id,published_at,available_at,
-                     scored_at,ready_at,state,factor_value) FROM STDIN""") as stream:
+                     scored_at,ready_at,state,factor_value) FROM STDIN"""
+            ) as stream:
                 for r in read_csv(src / "event_timing.csv"):
                     stream.write_row(
                         (
@@ -227,6 +249,7 @@ def store(conn, src, mode="live"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["financials", "export", "market", "store"])
+    parser.add_argument("--delay-minutes", type=int, default=3)
     parser.add_argument("--mode", choices=["live", "backfill"], default="live")
     args = parser.parse_args()
     src = ROOT / "data" / args.mode
@@ -241,7 +264,9 @@ def main():
         if args.action == "financials":
             financials(conn, src)
         if args.action == "export":
-            export(conn, src, args.mode)
+            conn.commit()
+            conn.autocommit = True
+            export(conn, src, args.mode, args.delay_minutes)
         if args.action == "store":
             print(store(conn, ROOT / "results" / args.mode, args.mode))
 
